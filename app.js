@@ -283,8 +283,29 @@ function reports() {
 }
 
 // ---------- the real Ogimet chart, fetched by server.py ----------
+const gsOf = (q, brg, tas) => { const b = brg * R, tail = q.u * Math.sin(b) + q.v * Math.cos(b), x = q.u * Math.cos(b) - q.v * Math.sin(b); return { gs: Math.max(20, Math.sqrt(Math.max(0, tas * tas - x * x)) + tail), tail }; };
+const hm = ms => { const m = Math.round(ms / 6e4); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad(m % 60)}`; };
+const toMin = t => Math.round(t / 6e4) * 6e4;
+const windTxt = k => Math.abs(k) < 1 ? 'no wind component' : `${Math.round(Math.abs(k))} kt ${k > 0 ? 'tailwind' : 'headwind'}`;
+// flight time for the Ogimet chart, with GFS wind at cruise level (a small request)
+async function flight(path, dep, A, tas) {
+  const plain = { ms: path.total / tas * HOUR, tail: null };
+  try {
+    const P = pOfAlt(A.ft), i = clamp(LEVELS.findIndex(l => l <= P), 1, LEVELS.length - 1), lv = [LEVELS[i - 1], LEVELS[i]], q = clamp(Math.log(lv[0] / P) / Math.log(lv[0] / lv[1]), 0, 1);
+    const n = clamp(Math.round(path.total / 20) + 1, 4, 24), pts = Array.from({ length: n }, (_, k) => path.pos(path.total * (k + .5) / n)), hrs = Math.min(60, Math.ceil(path.total / tas * 1.6) + 2);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map(p => p.lat.toFixed(2))}&longitude=${pts.map(p => p.lon.toFixed(2))}&hourly=${lv.flatMap(p => [`wind_speed_${p}hPa`, `wind_direction_${p}hPa`])}&models=gfs_seamless&start_hour=${iso(dep)}&end_hour=${iso(dep + hrs * HOUR)}&wind_speed_unit=kn&timezone=GMT`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return plain; const d = [].concat(await r.json()); let t = 0, sum = 0;
+    for (let k = 0; k < n; k++) {
+      const H = d[k].hourly, f = clamp(t, 0, hrs - .001), a = Math.floor(f), uv = (l, j) => { const w = H[`wind_speed_${l}hPa`][j], g = H[`wind_direction_${l}hPa`][j]; if (w == null || g == null) throw Error('gap'); return [-w * Math.sin(g * R), -w * Math.cos(g * R)]; };
+      const c = [0, 1].map(m => lerp(lerp(uv(lv[0], a)[m], uv(lv[0], a + 1)[m], f - a), lerp(uv(lv[1], a)[m], uv(lv[1], a + 1)[m], f - a), q)), g = gsOf({ u: c[0], v: c[1] }, pts[k].brg, tas);
+      t += path.total / n / g.gs; sum += g.tail / n;
+    }
+    return { ms: t * HOUR, tail: sum };
+  } catch { return plain; }
+}
+
 async function ogimet() {
-  let w, t0 = Math.floor(Date.now() / HOUR) * HOUR, h, fl = 100, A, tas, nm = 0; const swaps = [];
+  let w, t0 = Math.floor(Date.now() / HOUR) * HOUR, h, fl = 100, A, tas, nm = 0, F; const swaps = [];
   if (mode === 'here') { w = [await resolve('place')]; h = Math.min(+$('span').value, 87); }
   else {
     A = parseAlt($('alt').value); tas = +$('tas').value;
@@ -293,8 +314,8 @@ async function ogimet() {
     if (!$('to').value.trim()) throw Error('Where are you going? Fill in To.');
     w = [await resolve('from')];
     for (const v of $('via').value.split(/[\s,]+/).filter(Boolean)) { const a = findAp(v); if (!a) throw Error(`I don't know the airport "${v}".`); w.push(a); }
-    w.push(await resolve('to')); nm = makePath(w).total;
-    t0 = Math.max(+$('dep').value, t0); h = Math.max(1, Math.round(nm / tas)); fl = Math.round(A.ft / 100);
+    w.push(await resolve('to')); const path = makePath(w); nm = path.total; if (nm < 3) throw Error('Departure and destination are the same place. Use the Here tab.');
+    say('Working out the flight time…'); t0 = Math.max(+$('dep').value, t0); F = await flight(path, t0, A, tas); h = Math.max(1, Math.round(F.ms / HOUR)); fl = Math.round(A.ft / 100);
   }
   const no = new Set(), pick = p => {      // Ogimet only knows bigger airports
     let b = null, m = 60; for (const a of airports) if (a.big && !no.has(a.c)) { const d = dist(a, p); if (d < m) { m = d; b = a; } }
@@ -312,7 +333,7 @@ async function ogimet() {
       use.forEach((p, i) => { if (p.c !== w[i].c) swaps.push(w[i].here ? `your position is shown as ${p.c} (${p.n}), ${Math.round(dist(p, w[i]))} nm away` : `${w[i].c} is not in Ogimet, so ${p.c} (${p.n}), ${Math.round(dist(p, w[i]))} nm away, is used`); });
       const t1 = t0 + h * HOUR, s = swaps.join('; ');
       const g = { mode, img, t0, t1, elev: use[0].e ?? 0, made: Date.now(), title: w.map(p => p.here ? 'My location' : p.c).join(' → '),
-        sub: mode === 'here' ? `From ${day(t0)} ${zulu(t0)} to ${day(t1)} ${zulu(t1)}` : `${day(t0)}, off ${zulu(t0)}. ${Math.round(nm)} nm, ${A.txt}, about ${h} h (Ogimet uses whole hours)`,
+        sub: mode === 'here' ? `From ${day(t0)} ${zulu(t0)} to ${day(t1)} ${zulu(t1)}` : `${day(t0)}, off ${zulu(t0)}, arriving ${zulu(toMin(t0 + F.ms))}. ${Math.round(nm)} nm in ${hm(F.ms)} at ${tas} kt, ${A.txt}, ${F.tail == null ? 'wind not included' : windTxt(F.tail)}. Ogimet draws whole hours, so its chart runs ${zulu(t0)} to ${zulu(t1)}.`,
         short: s ? s[0].toUpperCase() + s.slice(1) + '.' : '' };
       say('Getting METAR and TAF…'); await addReports(g, use); return g;
     }
@@ -350,7 +371,7 @@ async function build() {
     const n = clamp(Math.round(path.total / 8) + 1, 8, 28), dep = Math.max(+$('dep').value, Math.floor(Date.now() / HOUR) * HOUR);
     const pts = Array.from({ length: n }, (_, i) => { const d = path.total * i / (n - 1); return { ...path.pos(d), d }; });
     const hrs = Math.min(40, Math.ceil(path.total / tas * 1.6) + 2);
-    const [ws, ter] = await Promise.all([weather(pts, dep, dep + hrs * HOUR, model, top), terrain(path).catch(() => null)]);
+    const [ws, ter] = await Promise.all([weather(pts, dep, dep + hrs * HOUR, model, Math.max(top, A.ft)), terrain(path).catch(() => null)]);
     let t = dep, hw = 0; g.cols = [];
     for (let i = 0; i < n; i++) {
       const col = tt => {      // blend the two hours around the time overhead
@@ -361,7 +382,7 @@ async function build() {
         const mixAll = (A, B) => A.map((l, j) => { const o = {}; for (const m in l) o[m] = lerp(l[m], B[j][m], q); return o; });
         return { ...near, gust: a.gust == null || b.gust == null ? near.gust : lerp(a.gust, b.gust, q), L: mixAll(a.L, b.L), K: mixAll(a.K, b.K) };
       };
-      const gs = P => { const q = at(P, heightOf(P, A)), b = pts[i].brg * R, tail = q.u * Math.sin(b) + q.v * Math.cos(b), x = q.u * Math.cos(b) - q.v * Math.sin(b); return { gs: Math.max(20, Math.sqrt(Math.max(0, tas * tas - x * x)) + tail), tail }; };
+      const gs = P => gsOf(at(P, heightOf(P, A)), pts[i].brg, tas);
       if (i) { const leg = pts[i].d - pts[i - 1].d; t += leg / g.cols[i - 1].gs * HOUR; }
       const P = col(t); g.cols.push({ ...P, ...gs(P), t, x: i / (n - 1), d: pts[i].d, zc: heightOf(P, A) });
       hw += g.cols[i].tail / n;
@@ -370,7 +391,7 @@ async function build() {
     g.A = A; g.total = path.total; g.t0 = dep; g.t1 = t; g.tail = hw;
     g.wp = w.map((p, i) => ({ x: path.at[i] / path.total, n: p.here ? 'Me' : p.c }));
     g.title = w.map(p => p.here ? 'My location' : p.c).join(' → ');
-    g.sub = `${day(dep)}, off ${zulu(dep)}, arriving ${zulu(t)}. ${Math.round(path.total)} nm, ${A.txt}, ${tas} kt. ${mname}`;
+    g.sub = `${day(dep)}, off ${zulu(dep)}, arriving ${zulu(toMin(t))}. ${Math.round(path.total)} nm, ${A.txt}, ${tas} kt. ${mname}`;
     await addReports(g, w);
     if (w.length === 2 && !w[0].here) g.ogi = `https://www.ogimet.com/display_gramet.php?lang=en&hini=${Math.max(0, Math.round((dep - Date.now()) / HOUR))}&tref=${Math.floor(Date.now() / 1000)}&hfin=${Math.max(1, Math.round((t - Date.now()) / HOUR))}&fl=${Math.max(100, Math.round(top / 100))}&hl=3000&aero=yes&wmo=${w[0].c}_${w[1].c}&submit=submit`;
   }
@@ -390,8 +411,7 @@ function facts() {
   const when = i => G.mode === 'here' ? `${day(C[i].t)} ${zulu(C[i].t)}` : `${Math.round(C[i].d)} nm`;
   const runs = ok => { const r = []; C.forEach((c, i) => { if (ok(c)) { const l = r[r.length - 1]; l && l[1] === i - 1 ? l[1] = i : r.push([i, i]); } }); return r.slice(0, 3).map(([a, b]) => a === b ? `near ${when(a)}` : `${when(a)} to ${when(b)}`).join(', ') + (r.length > 3 ? ` and ${r.length - 3} more` : ''); };
   if (G.mode === 'route') {
-    const m = Math.round((G.t1 - G.t0) / 6e4);
-    F.push(['Flight time', `${Math.floor(m / 60)} h ${pad(m % 60)}, average ${Math.abs(G.tail) < 1 ? 'no wind component' : `${Math.round(Math.abs(G.tail))} kt ${G.tail > 0 ? 'tailwind' : 'headwind'}`}`]);
+    F.push(['Flight time', `${hm(G.t1 - G.t0)}, average ${windTxt(G.tail)}`]);
     const cl = runs(c => at(c, c.zc).C >= 55), ic = runs(c => iced(at(c, c.zc)));
     F.push([`At ${G.A.txt}`, (cl ? `in cloud ${cl}` : 'clear of BKN/OVC cloud') + (ic ? `; icing risk ${ic}` : '; no icing expected'), !!ic]);
     let gap = 1e9, gx = 0, hi = 0, hx = 0; G.ter.forEach((h, i) => { const x = i / (G.ter.length - 1), d = val('zc', x) - h; if (h > hi) { hi = h; hx = x; } if (x > .06 && x < .94 && d < gap) { gap = d; gx = x; } });
