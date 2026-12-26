@@ -98,32 +98,36 @@ def _notams_at(ad): return squeeze([sofia('postAeroPibRequest', [('aero[]', ad)]
 _turn, _last = threading.Lock(), {}      # _last: the newest good answer of each source, per area
 
 
+def ogn(n, s, e, w):      # Open Glider Network, by the edges of an area
+    u, out = f'https://live.glidernet.org/lxml.php?a=0&b={n}&c={s}&d={e}&e={w}&z=2', []
+    try: raw = get(u, wait=4)
+    except Down: time.sleep(.5); raw = get(u, wait=4)
+    raw = raw.decode('utf8', 'replace')
+    if '<markers' not in raw: raise Down('not a traffic list')
+    for a in re.findall(r'<m a="([^"]*)"', raw):
+        f = a.split(',')
+        try:
+            age, kind, sky = int(f[6]), int(f[10]) & 15, f[11] == 'SafeSky'
+            if age > 60 or kind == 15: continue
+            out.append(dict(x=f[12].upper() if f[12] != '0' else f[13], y=float(f[0]), z=float(f[1]), h=round(int(f[4]) * 3.28084), g=round(int(f[8]) / 1.852), d=int(f[7]), v=round(float(f[9]) * 196.85, -1), c='' if f[3] == f[13] else f[3], k=kind, s=age, o='SafeSky' if sky else 'OGN', light=kind in (1, 2, 3, 5, 6, 7, 8, 11, 12) or sky and kind == 0))
+        except (ValueError, IndexError): continue
+    return out
+
+
+def adsb(la, lo, reach):      # adsb.fi, around a point
+    with _turn: raw = get(f'https://opendata.adsb.fi/api/v3/lat/{la}/lon/{lo}/dist/{reach}', wait=8); time.sleep(1.05)      # one a second is their limit
+    out = []
+    for a in json.loads(raw).get('ac') or []:
+        if 'lat' not in a or a.get('seen_pos', 0) > 60 or a.get('alt_baro') == 'ground': continue
+        h = a.get('alt_geom', a.get('alt_baro')); cat = a.get('category') or ''
+        out.append(dict(x=a['hex'].upper().lstrip('~'), y=round(a['lat'], 5), z=round(a['lon'], 5), h=h, g=round(a.get('gs') or 0), d=round(a.get('track') or 0), v=a.get('geom_rate', a.get('baro_rate')) or 0, c=(a.get('r') or a.get('flight') or '').strip(), m=a.get('t', ''), k=3 if cat == 'A7' else 1 if cat == 'B1' else 9 if cat in ('A2', 'A3', 'A4', 'A5') else 8, s=round(a.get('seen_pos', 0)), o='ADS-B', light=cat in ('', 'A0', 'A1', 'A7', 'B1', 'B2', 'B4')))
+    return out
+
+
 def _traffic(la, lo):
-    def ogn():
-        u, out = f'https://live.glidernet.org/lxml.php?a=0&b={la + 1.3}&c={la - 1.3}&d={lo + 1.8}&e={lo - 1.8}&z=2', []
-        try: raw = get(u, wait=4)
-        except Down: time.sleep(.5); raw = get(u, wait=4)
-        raw = raw.decode('utf8', 'replace')
-        if '<markers' not in raw: raise Down('not a traffic list')
-        for a in re.findall(r'<m a="([^"]*)"', raw):
-            f = a.split(',')
-            try:
-                age, kind = int(f[6]), int(f[10]) & 15
-                if age > 60 or kind == 15: continue
-                out.append(dict(x=f[12].upper() if f[12] != '0' else f[13], y=float(f[0]), z=float(f[1]), h=round(int(f[4]) * 3.28084), g=round(int(f[8]) / 1.852), d=int(f[7]), v=round(float(f[9]) * 196.85, -1), c='' if f[3] == f[13] else f[3], k=kind, s=age, o='SafeSky' if f[11] == 'SafeSky' else 'OGN'))
-            except (ValueError, IndexError): continue
-        return out
-    def adsb():
-        with _turn: raw = get(f'https://opendata.adsb.fi/api/v3/lat/{la}/lon/{lo}/dist/80', wait=8); time.sleep(1.05)      # one a second is their limit
-        out = []
-        for a in json.loads(raw).get('ac') or []:
-            if 'lat' not in a or a.get('seen_pos', 0) > 60 or a.get('alt_baro') == 'ground': continue
-            h = a.get('alt_geom', a.get('alt_baro')); cat = a.get('category', '')
-            out.append(dict(x=a['hex'].upper().lstrip('~'), y=round(a['lat'], 5), z=round(a['lon'], 5), h=h, g=round(a.get('gs') or 0), d=round(a.get('track') or 0), v=a.get('geom_rate', a.get('baro_rate')) or 0, c=(a.get('r') or a.get('flight') or '').strip(), m=a.get('t', ''), k=3 if cat == 'A7' else 1 if cat == 'B1' else 9 if cat in ('A2', 'A3', 'A4', 'A5') else 8, s=round(a.get('seen_pos', 0)), o='ADS-B'))
-        return out
     out, src, bad = {}, [], []
     with concurrent.futures.ThreadPoolExecutor(2) as ex:
-        for name, job in [(n, ex.submit(f)) for n, f in (('OGN', ogn), ('ADS-B', adsb))]:
+        for name, job in [(n, ex.submit(f)) for n, f in (('OGN', lambda: ogn(la + 1.3, la - 1.3, lo + 1.8, lo - 1.8)), ('ADS-B', lambda: adsb(la, lo, 80)))]:
             k, now = (name, la, lo), time.time()
             try: got = job.result(); _last[k] = (now, got); src.append(name)
             except (Down, ValueError, KeyError) as e:      # a short gap: go on with the last positions, older by that much; say so only when it lasts

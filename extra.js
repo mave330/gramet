@@ -3,9 +3,9 @@
 // Uses $, dist, bearing, store, findAp, zulu from app.js and Plate from plate.js.
 const Extra = window.Extra = (() => {
   let X, map, el, shown = false, live = [];
-  const on = Object.assign({ rain: false, plate: false, notam: false, traf: false, wx: true }, store.get('extra')), E = { type: 'FeatureCollection', features: [] }, FONT = ['Noto Sans Bold'];
+  const on = Object.assign({ rain: false, plate: false, notam: false, traf: false, day: false, wx: true }, store.get('extra')), E = { type: 'FeatureCollection', features: [] }, FONT = ['Noto Sans Bold'];
   const svg = d => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const TOOLS = { plate: ['Plates', svg('<path d="M6 3h9l4 4v14H6zM14.500 3v5H19M9.500 17.500l6-6"/>')], traf: ['Traffic', svg('<path d="M12 2.500v6L3 14v2l9-2.500V19l-2.500 1.500V22L12 21l2.500 1V20.500L12 19v-5.500l9 2.500v-2l-9-5.500"/>')] };
+  const TOOLS = { plate: ['Plates', svg('<path d="M6 3h9l4 4v14H6zM14.500 3v5H19M9.500 17.500l6-6"/>')], traf: ['Traffic', svg('<path d="M12 2.500v6L3 14v2l9-2.500V19l-2.500 1.500V22L12 21l2.500 1V20.500L12 19v-5.500l9 2.500v-2l-9-5.500"/>')], day: ['Tracks', svg('<path d="M2 17c5 1 6-9 11-8s4 6 9 4M3 8c4-4 7 1 10 6s6 5 8 5M12 3c-1 6 3 8 9 5" stroke-width="1.300"/>')] };
   const get = async (u, ms = 45000) => { const r = await fetch(u, { signal: AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined }); if (!r.ok) throw Error(r.status); return r.json(); };
   const busy = (k, v) => $('x-' + (k === 'rain' ? 'wx' : k))?.classList.toggle('busy', v), bar = (id, ...c) => { const b = $(id); b.replaceChildren(...c.filter(Boolean)); b.hidden = false; }, btn = (t, f, label) => { const b = el('button', '', t); b.type = 'button'; b.onclick = f; if (label) b.setAttribute('aria-label', label); return b; };
   const pt = f => ({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }), hz = t => zulu(t);
@@ -13,7 +13,7 @@ const Extra = window.Extra = (() => {
 
   function tray(open) { $('tray').dataset.open = open; $('pull').setAttribute('aria-expanded', open); }
   function toggle(k) { on[k] = !on[k]; store.set('extra', on); paint(); FN[k](on[k]); }
-  function paint() { for (const k of ['plate', 'traf', 'notam']) $('x-' + k)?.setAttribute('aria-pressed', on[k]); $('x-wx').setAttribute('aria-pressed', on.wx || on.rain); }
+  function paint() { for (const k of ['plate', 'traf', 'notam', 'day']) $('x-' + k)?.setAttribute('aria-pressed', on[k]); $('x-wx').setAttribute('aria-pressed', on.wx || on.rain); }
 
   // ---------- rain radar ----------
   let frames = [], at = 0, play = null, rainT = 0;
@@ -124,6 +124,22 @@ const Extra = window.Extra = (() => {
     if (near) bar('xTraf', el('span', 'bad', `Traffic ${near.d.toFixed(1)} nm, ${X.mag(bearing(f, near.P), X.varAt(f))}M, ${Math.abs(Math.round(near.dh / 100) * 100)} ft ${near.dh < 0 ? 'below' : 'above'} you`)); else bar('xTraf', el('span', '', `${n} aircraft around here. Not all aircraft are shown.${traf.bad.length ? (traf.bad[0] === 'OGN' ? ' Gliders and SafeSky missing for now.' : ' Transponder traffic missing for now.') : ''}`));
   }
 
+  // ---------- tracks of today's light aircraft: the whole list once, then only what changed ----------
+  let dayT = 0, tr = new Map(), dj = null, dayTimer = null, dayBusy = false;
+  async function dayTracks(v) {
+    clearTimeout(dayTimer); if (!v) { tr.clear(); dj = null; dayT = 0; map.getSource('x-day').setData(E); $('xDay').hidden = true; return; } if (!shown || document.hidden) return; dayTimer = setTimeout(() => dayTracks(true), 60000); if (dayBusy) return; dayBusy = true; if (!dj) { busy('day', true); bar('xDay', el('span', '', 'Loading today\u2019s tracks\u2026')); }
+    try {
+      let j = await get(`day?since=${dj ? Math.max(0, dj.t - 90) : 0}`, 40000); if (dj && j.id !== dj.id) { j = await get('day?since=0', 40000); tr.clear(); } if (!on.day) return; dj = j; dayT = Date.now();      // another id: a new day, or the server started again
+      for (const [i, k, t0, o] of j.s) { const c = [], h = []; let y = 0, x = 0, a = 0, t = t0; for (let n = 0; n < o.length; n += 4) { y += o[n]; x += o[n + 1]; a += o[n + 2]; t += o[n + 3]; c.push([x / 1e4, y / 1e4]); h.push([a * 100, t]); } tr.set(i, { k, c, h }); }
+      if (j.s.length || !dayTracks.done) { map.getSource('x-day').setData({ type: 'FeatureCollection', features: [...tr].map(([i, q]) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: q.c }, properties: { i } })) }); dayTracks.done = true; }
+    } catch { } finally { dayBusy = false; busy('day', false); } if (!on.day) return; const old = Date.now() - dayT > 3e5;
+    bar('xDay', el('span', old ? 'bad' : '', !dj ? 'Today\u2019s tracks need a signal' : !tr.size && !old ? `No light aircraft seen since ${zulu(dj.from * 1000)}` : `${X.ftxt(tr.size)} light aircraft track${tr.size === 1 ? '' : 's'} since ${zulu(dj.from * 1000)}${old ? `, last news ${zulu(dj.t * 1000)}` : ', some missing'}`));
+  }
+  function dayHere(P, ids) {      // the tapped tracks: what flew there, how high and when
+    const L = []; for (const i of new Set(ids)) { const q = tr.get(i); if (!q) continue; let m = 1e9, b = 0; const k = Math.cos(P.lat * Math.PI / 180); let h = 0, t = 0; for (let n = 1; n < q.c.length; n++) { const [ax, ay] = q.c[n - 1], [bx, by] = q.c[n], dx = (bx - ax) * k, dy = by - ay, l = dx * dx + dy * dy, s = l ? Math.max(0, Math.min(1, ((P.lon - ax) * k * dx + (P.lat - ay) * dy) / l)) : 0, d = Math.hypot((P.lon - ax) * k - s * dx, P.lat - ay - s * dy); if (d < m) { m = d; h = q.h[n - 1][0] + s * (q.h[n][0] - q.h[n - 1][0]); t = q.h[n - 1][1] + s * (q.h[n][1] - q.h[n - 1][1]); } } L.push({ q, h, t }); }
+    return L.sort((a, b) => b.t - a.t);
+  }
+
   // ---------- airfield weather: a letter on every airfield that sends a METAR ----------
   let wxm = new Map(), wxT = 0, wxBusy = false; const GRADE = { V: 'ceiling above 3,000 ft and more than 8 km', M: 'ceiling 1,000 to 3,000 ft, or 5 to 8 km', I: 'below that' };
   const fresh = m => m && Date.now() - m.obsTime * 1000 < 2 * 36e5;
@@ -144,7 +160,7 @@ const Extra = window.Extra = (() => {
     });
   }
 
-  const FN = { rain, plate, notam, traf: traffic, wx };
+  const FN = { rain, plate, notam, traf: traffic, day: dayTracks, wx };
   function icons() {
     const plane = (x, fill, edge) => { x.beginPath(); for (const [a, b] of [[0, -11], [8, 9], [0, 5], [-8, 9]]) x.lineTo(a, b); x.closePath(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.lineJoin = 'round'; x.stroke(); x.fillStyle = fill; x.fill(); x.lineWidth = 1.2; x.strokeStyle = edge; x.stroke(); };
     X.icon('tf', 28, x => plane(x, '#0b7f8c', '#053d44')); X.icon('tfw', 28, x => plane(x, '#fff', '#0b7f8c')); X.icon('tfr', 28, x => plane(x, '#e0101f', '#5a0008')); X.icon('tfg', 28, x => plane(x, '#aaa', '#666')); X.icon('tf0', 16, x => { x.beginPath(); x.arc(0, 0, 4.5, 0, 7); x.fillStyle = '#0b7f8c'; x.fill(); x.lineWidth = 2; x.strokeStyle = '#fff'; x.stroke(); });
@@ -157,6 +173,7 @@ const Extra = window.Extra = (() => {
       X = o; map = X.map; el = X.el; const below = 'route0'; icons();
       map.addLayer({ id: 'x-low', type: 'background', paint: { 'background-opacity': 0 }, layout: { visibility: 'none' } }, below);      // plates and rain go under this line, NOTAM and traffic above
       map.addSource('x-not', { type: 'geojson', data: E }); map.addSource('x-trf', { type: 'geojson', data: E }); const g = t => ['==', ['geometry-type'], t], P = k => ['==', ['get', k], 1];
+      map.addSource('x-day', { type: 'geojson', data: E, tolerance: .5 }); map.addLayer({ id: 'x-day', type: 'line', source: 'x-day', layout: { 'line-join': 'round' }, paint: { 'line-color': '#0b6b78', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, .5, 8, .8, 12, 1.2], 'line-opacity': .6 } }, 'act');
       map.addSource('x-wxs', { type: 'geojson', data: E }); map.addLayer({ id: 'x-wxl', type: 'symbol', source: 'x-wxs', minzoom: 4, layout: { 'icon-image': ['get', 'i'], 'icon-offset': [0, -24], 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, .55, 9, .95], 'icon-allow-overlap': ['step', ['zoom'], false, 7.5, true], 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'r'] } }, below);
       map.addLayer({ id: 'n-f', type: 'fill', source: 'x-not', filter: ['all', g('Polygon'), P('z')], paint: { 'fill-color': '#c8102e', 'fill-opacity': ['case', P('a'), .1, .03] } }, below);
       map.addLayer({ id: 'n-l', type: 'line', source: 'x-not', filter: ['all', g('Polygon'), P('z')], paint: { 'line-color': '#c8102e', 'line-width': 2, 'line-dasharray': [2, 1.500], 'line-opacity': ['case', P('a'), 1, .5] } }, below);
@@ -170,12 +187,13 @@ const Extra = window.Extra = (() => {
       setInterval(() => { if (!shown || document.hidden) return; if (on.traf && traf) plot(); if (on.rain && Date.now() - rainT > 3e5 && !play) rain(true); if (on.notam && Date.now() - notT > 12e5) notam(true); if (on.wx && Date.now() - wxT > 6e5 && Date.now() - (wx.t || 0) > 6e4) { wx.t = Date.now(); wx(true); } }, 3000);
     },
     open() { shown = true; if (!map) return; for (const k in FN) if (on[k] && !(k === 'plate' && now)) FN[k](true); },
-    close() { shown = false; clearTimeout(timer); clearInterval(play); if (play) { play = null; } },
+    close() { shown = false; clearTimeout(timer); clearTimeout(dayTimer); clearInterval(play); if (play) { play = null; } },
     moved() { if (on.traf && traf) plot(); },
     // adds plates, NOTAM and traffic to what a tap on the map shows
     tapped(b, near, ll, _p, hits) {
       const P = { lon: ll.lng, lat: ll.lat };
       if (on.traf && traf) for (const h of hits({ layers: ['x-tr'] }).slice(0, 2)) { const a = traf.a.find(a => a.x === h.properties.x); if (!a) continue; const d = el('div', 'item plain'), f = X.fix, p = shift(a); d.append(el('h4', '', a.c || KIND[a.k] || 'Aircraft')); for (const t of [[KIND[a.k], a.m].filter(Boolean).join(', '), `${X.ftxt(a.h)} ft, ${a.g} kt, ${Math.abs(a.v) > 100 ? `${a.v > 0 ? 'climbing' : 'descending'} ${X.ftxt(Math.abs(Math.round(a.v / 50) * 50))} ft/min` : 'level'}`, `Seen ${Math.round(a.s + (Date.now() - seenT) / 1000)} s ago by ${a.o}`, f && `${dist(f, { lon: p[0], lat: p[1] }).toFixed(1)} nm, ${X.mag(bearing(f, { lon: p[0], lat: p[1] }), X.varAt(f))}M from you`]) if (t) d.append(el('p', '', t)); b.prepend(d); }
+      if (on.day) { const H = dayHere(P, hits({ layers: ['x-day'] }).map(h => h.properties.i)); if (H.length) { const d = el('div', 'item plain'); d.append(el('h4', '', `Flown here today (${H.length})`)); for (const { q, h, t } of H.slice(0, 6)) d.append(el('p', '', `${zulu(t * 1000)}: ${KIND[q.k] || 'Aircraft'}, ${X.ftxt(Math.round(h / 100) * 100)} ft`)); if (H.length > 6) d.append(el('p', 'soft', `and ${H.length - 6} more`)); b.prepend(d); } }
       near.forEach((n, i) => { const w = wxm.get(n.p.c), box = b.querySelectorAll('.item'), g = w && fresh(w.m) && grade(w.m), at = box[box.length - near.length + i]; if (!w || !fresh(w.m) || !at || n.id !== 'ad') return; const p = el('p', '', w.m.rawOb); if (g) p.prepend(badge(g)); at.querySelector('.btns').before(p); });
       const items = b.querySelectorAll('.item'), ads = near.filter(n => n.id === 'ad' || n.id === 'ul'); near.forEach((n, i) => { const c = n.p.c, box = items[items.length - near.length + i]?.querySelector('.btns'); if (!ads.includes(n) || !/^LF[A-Z]{2}$/.test(c || '') || !box) return; const nb = btn('NOTAM', () => notAt(c, nb)); box.append(nb); list().then(L => { if (L.has(c)) box.append(btn('VFR plate', () => paper(c)), btn('Plate on map', () => { chosen = c; on.plate = true; store.set('extra', on); paint(); X.close(); plate(true); })); }).catch(() => { }); });
       if (on.notam && nots) { const N = nots.n.filter(n => n.p && n.r <= 60 && dist(P, { lon: n.p[0], lat: n.p[1] }) <= Math.max(n.r, 1.5) && (ZONE(n) || (OBST(n) && map.getZoom() >= 9))).sort((x, y) => ZONE(y) - ZONE(x) || x.r - y.r); if (N.length) { const g = el('div'); g.append(el('h4', 'sec', `NOTAM here (${N.length})`)); N.slice(0, 15).forEach(n => g.append(item(n))); const h = b.querySelector('#airH'); h ? b.insertBefore(g, h) : b.append(g); } }

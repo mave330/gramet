@@ -4,16 +4,17 @@
 GET /ogimet?icao=LFPG_LFLL&fl=100&t0=<unix time of departure>&h=<hours>  ->  PNG, or JSON {"error", "icao"}
 GET /chart.json  ->  vector chart of France from open flightmaps, rebuilt here when a new 28-day cycle starts
 GET /notam.json, /notam/LFLY.json, /traffic?la=45.5&lo=5, /vac.json, /vac/LFLY.pdf  ->  see live.py
+GET /day?since=<unix time>  ->  tracks of today's light aircraft that changed since then, see day.py
 GET /wx?ids=LFPG,LFLL  ->  JSON {"metar": [...], "taf": [...]} from aviationweather.gov, kept 5 minutes
 Charts are kept 30 minutes and requests to Ogimet are spaced out and capped, to stay polite to a free site.
 """
 import chart as ofm
-import live
+import day, live
 import gzip, http.cookiejar, json, os, re, threading, time, urllib.parse, urllib.request, zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PUBLIC = {'index.html', 'app.js', 'map.js', 'extra.js', 'trip.js', 'fly.js', 'plate.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'maplibre-gl.js', 'maplibre-gl.css', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
+PUBLIC = {'index.html', 'app.js', 'map.js', 'extra.js', 'trip.js', 'fly.js', 'plate.js', 'log.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'maplibre-gl.js', 'maplibre-gl.css', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
 SITE, KEEP, PER_HOUR = 'https://www.ogimet.com', 1800, 60
 cache, stamps, lock = {}, [], threading.Lock()
 
@@ -126,6 +127,9 @@ class App(SimpleHTTPRequestHandler):
                 return self.reply(404, 'application/json', b'{"error":"unknown"}')
             except ValueError: return self.reply(400, 'application/json', b'{"error":"badrequest"}')
             except live.Down: return self.reply(502, 'application/json', b'{"error":"sourcedown"}')
+        if u.path == '/day':
+            m = re.fullmatch(r'since=(\d{1,10})', u.query)
+            return self.text('application/json', day.tracks(int(m[1]))) if m else self.reply(400, 'application/json', b'{"error":"badrequest"}')
         if u.path == '/ogimet':
             q = dict(urllib.parse.parse_qsl(u.query))
             try:
@@ -159,5 +163,6 @@ class App(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     threading.Thread(target=sky.keep_fresh, daemon=True).start()
+    threading.Thread(target=day.run, daemon=True).start()
     ThreadingHTTPServer.request_queue_size = 128      # the usual 5 drops files when a phone opens many connections at once
     ThreadingHTTPServer(('', int(os.environ.get('PORT', 8080))), App).serve_forever()
