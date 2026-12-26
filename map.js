@@ -132,7 +132,7 @@ const Map_ = (() => {
     }
     const A = spaces([ll.lng, ll.lat]); b.append(el('h4', '', A.length ? `Airspace here, lowest first` : 'No airspace listed here'));
     for (const p of A) { const d = el('details', 'asp'), m = el('summary'); m.append(el('i', 'k-' + p.t + (p.c ? ' c-' + p.c : '')), el('span', '', `${title(p)}`), el('em', '', p.s)); d.append(m); for (const t of [[NAME[p.t] ?? '', p.k || '', p.h ? 'Hours: ' + p.h : ''].filter(Boolean).join('. '), / or /.test(p.lo + p.up) ? `From ${p.lo} to ${p.up}` : '', p.f, p.r]) if (t) d.append(el('p', '', t)); b.append(d); }
-    s.hidden = false; $('layers').hidden = true; b.scrollTop = 0;
+    window.Extra?.tapped(b, near, ll, e.point, dot => map.queryRenderedFeatures(q, dot)); s.hidden = false; $('layers').hidden = true; b.scrollTop = 0;
   }
   const close = () => { $('sheet').hidden = true; $('layers').hidden = true; };
 
@@ -151,7 +151,7 @@ const Map_ = (() => {
   function place() {
     if (!map || !fix) return; const mv = fix.gs > 3 && fix.trk != null, p = [fix.lon, fix.lat]; map.getSource('own').setData(fc([dot(p, { i: mv ? 'own' : 'here', b: mv ? fix.trk : 0 })])); map.getSource('trail').setData(fc(trail.length > 1 ? [line(trail)] : []));
     const q = mv && fix.gs > 20 && along(fix, fix.trk, fix.gs / 12); map.getSource('ahead').setData(fc(q ? [line([p, [q.lon, q.lat]]), dot([q.lon, q.lat])] : []));      // five minutes ahead
-    if (follow) map.easeTo({ center: p, zoom: Math.max(map.getZoom(), place.done ? 0 : 9.5), bearing: up === 'track' && mv ? fix.trk : up === 'track' ? map.getBearing() : 0, padding: { top: up === 'track' && mv ? map.getContainer().clientHeight * .3 : 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); place.done = true; hud();
+    window.Extra?.moved(); if (follow) map.easeTo({ center: p, zoom: Math.max(map.getZoom(), place.done ? 0 : 9.5), bearing: up === 'track' && mv ? fix.trk : up === 'track' ? map.getBearing() : 0, padding: { top: up === 'track' && mv ? map.getContainer().clientHeight * .3 : 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); place.done = true; hud();
   }
   function buttons() { $('bLoc').setAttribute('aria-pressed', follow); $('bUp').textContent = up === 'north' ? 'N up' : 'TRK up'; $('bUp').setAttribute('aria-label', up === 'north' ? 'North up. Tap for track up' : 'Track up. Tap for north up'); }
 
@@ -174,7 +174,7 @@ const Map_ = (() => {
     // base map pieces are fetched by the page, not by the map's worker, so that saved ones are found without signal
     maplibregl.addProtocol('keep', async (q, stop) => { const r = await fetch(q.url.replace('keep:', 'https:'), { signal: stop.signal }); if (!r.ok) throw Error('tile ' + r.status); return { data: await r.arrayBuffer() }; });
     const v = store.get('mapview'); map = new maplibregl.Map({ container: 'mapc', style: style(), attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 14, minZoom: 4, ...(v ? { center: v.c, zoom: v.z } : { bounds: [[-5.2, 42.2], [8.3, 51.2]] }) });
-    map.touchZoomRotate.disableRotation(); map.addControl(new maplibregl.ScaleControl({ unit: 'nautical', maxWidth: 110 }), 'bottom-left'); map.on('error', e => console.warn(e.error?.message || e)); await new Promise(k => map.once('style.load', k)); icons(); apply(); note('');
+    map.touchZoomRotate.disableRotation(); map.addControl(new maplibregl.ScaleControl({ unit: 'nautical', maxWidth: 110 }), 'bottom-left'); map.on('error', e => console.warn(e.error?.message || e)); await new Promise(k => map.once('style.load', k)); icons(); apply(); note(''); window.Extra?.ready({ map, chart, icon, el, note, mag, varAt, close, ftxt, get fix() { return fix; }, set, show: f => { const b = $('shin'); b.replaceChildren(); f(b); $('sheet').hidden = false; $('layers').hidden = true; b.scrollTop = 0; } });
     map.on('click', sheet); map.on('dragstart', () => { follow = false; buttons(); }); map.on('moveend', () => { const c = map.getCenter(); store.set('mapview', { c: [c.lng, c.lat], z: map.getZoom() }); });
     const old = Date.now() > Date.parse(chart.end) + 864e5; $('cyc').textContent = `Chart cycle ${chart.cycle}, valid ${new Date(chart.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} to ${new Date(Date.parse(chart.end) - 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}.`; if (old) { $('cyc').textContent += ' OUT OF DATE: open the app with signal to update.'; $('cyc').className = 'bad'; note('This chart is out of date.'); }
   }
@@ -192,9 +192,9 @@ const Map_ = (() => {
   return {
     async open() {
       $('map').hidden = false; opened = true; try { await (ready ??= init()); } catch (e) { ready = null; console.error(e); return note(e.message); }
-      map.resize(); await apReady; drawRoute(); if (!$('map').hidden) start(); if (!fix && !store.get('mapview')) { const c = map.getSource('route'); const w = legs(); if (w.length) { const b = new maplibregl.LngLatBounds(); w.forEach(p => b.extend([p.lon, p.lat])); map.fitBounds(b, { padding: 60, duration: 0 }); } }
+      map.resize(); window.Extra?.open(); await apReady; drawRoute(); if (!$('map').hidden) start(); if (!fix && !store.get('mapview')) { const c = map.getSource('route'); const w = legs(); if (w.length) { const b = new maplibregl.LngLatBounds(); w.forEach(p => b.extend([p.lon, p.lat])); map.fitBounds(b, { padding: 60, duration: 0 }); } }
     },
-    close() { $('map').hidden = true; close(); if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; } wake?.release().catch(() => { }); wake = null; },
+    close() { $('map').hidden = true; close(); window.Extra?.close(); if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; } wake?.release().catch(() => { }); wake = null; },
     get map() { return map; }, onFix, spaces: p => spaces(p), get chart() { return chart; }
   };
 })();

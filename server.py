@@ -3,15 +3,17 @@
 
 GET /ogimet?icao=LFPG_LFLL&fl=100&t0=<unix time of departure>&h=<hours>  ->  PNG, or JSON {"error", "icao"}
 GET /chart.json  ->  vector chart of France from open flightmaps, rebuilt here when a new 28-day cycle starts
+GET /notam.json, /notam/LFLY.json, /traffic?la=45.5&lo=5, /vac.json, /vac/LFLY.pdf  ->  see live.py
 GET /wx?ids=LFPG,LFLL  ->  JSON {"metar": [...], "taf": [...]} from aviationweather.gov, kept 5 minutes
 Charts are kept 30 minutes and requests to Ogimet are spaced out and capped, to stay polite to a free site.
 """
 import chart as ofm
+import live
 import gzip, http.cookiejar, json, os, re, threading, time, urllib.parse, urllib.request, zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PUBLIC = {'index.html', 'app.js', 'map.js', 'maplibre-gl.js', 'maplibre-gl.css', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
+PUBLIC = {'index.html', 'app.js', 'map.js', 'extra.js', 'plate.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'maplibre-gl.js', 'maplibre-gl.css', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
 SITE, KEEP, PER_HOUR = 'https://www.ogimet.com', 1800, 60
 cache, stamps, lock = {}, [], threading.Lock()
 
@@ -111,6 +113,19 @@ class App(SimpleHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
         if u.path == '/chart.json': return self.text('application/json', sky.body)
+        m = re.fullmatch(r'/(notam|vac)(?:/(LF[A-Z]{2}))?\.(json|pdf)', u.path)
+        if m or u.path == '/traffic':
+            try:
+                if u.path == '/traffic':
+                    q = dict(urllib.parse.parse_qsl(u.query)); la, lo = float(q.get('la', 'nan')), float(q.get('lo', 'nan'))
+                    if not (40 <= la <= 53 and -7 <= lo <= 12): raise ValueError
+                    return self.text('application/json', live.traffic(round(la * 2) / 2, round(lo * 2) / 2))      # half a degree: never an exact position
+                if m[1] == 'notam' and m[3] == 'json': return self.text('application/json', live.notams_at(m[2]) if m[2] else live.notams())
+                if m[1] == 'vac' and m[3] == 'json' and not m[2]: return self.text('application/json', live.plates())
+                if m[1] == 'vac' and m[3] == 'pdf' and m[2] and m[2] in json.loads(gzip.decompress(live.plates()))['ad']: return self.reply(200, 'application/pdf', live.plate(m[2]))
+                return self.reply(404, 'application/json', b'{"error":"unknown"}')
+            except ValueError: return self.reply(400, 'application/json', b'{"error":"badrequest"}')
+            except live.Down: return self.reply(502, 'application/json', b'{"error":"sourcedown"}')
         if u.path == '/ogimet':
             q = dict(urllib.parse.parse_qsl(u.query))
             try:
@@ -128,7 +143,7 @@ class App(SimpleHTTPRequestHandler):
             return
         if u.path == '/': self.path = '/index.html'
         if self.path.split('?')[0].lstrip('/') not in PUBLIC: return self.reply(404, 'text/plain', b'Not found')
-        kind = {'js': 'text/javascript', 'css': 'text/css', 'html': 'text/html', 'txt': 'text/plain'}.get(self.path.split('?')[0].rsplit('.', 1)[-1])
+        kind = {'js': 'text/javascript', 'mjs': 'text/javascript', 'css': 'text/css', 'html': 'text/html', 'txt': 'text/plain'}.get(self.path.split('?')[0].rsplit('.', 1)[-1])
         if kind: return self.text(kind, pack(self.path.split('?')[0].lstrip('/')))
         super().do_GET()
 
