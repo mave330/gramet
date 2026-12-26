@@ -3,17 +3,17 @@
 // Uses $, dist, bearing, store, findAp, zulu from app.js and Plate from plate.js.
 const Extra = window.Extra = (() => {
   let X, map, el, shown = false, live = [];
-  const on = Object.assign({ rain: false, plate: false, notam: false, traf: false }, store.get('extra')), E = { type: 'FeatureCollection', features: [] }, FONT = ['Noto Sans Bold'];
+  const on = Object.assign({ rain: false, plate: false, notam: false, traf: false, wx: true }, store.get('extra')), E = { type: 'FeatureCollection', features: [] }, FONT = ['Noto Sans Bold'];
   const svg = d => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const TOOLS = { rain: ['Rain', svg('<path d="M7 14a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 6.500 3.800 3.800 0 0 1 17.500 14zM8 17l-1 3M12.500 17l-1 3M17 17l-1 3"/>')], plate: ['Plates', svg('<path d="M6 3h9l4 4v14H6zM14.500 3v5H19M9.500 17.500l6-6"/>')], notam: ['NOTAM', svg('<path d="M12 4 2.500 20h19zM12 10v4.500M12 17.300v.2"/>')], traf: ['Traffic', svg('<path d="M12 2.500v6L3 14v2l9-2.500V19l-2.500 1.500V22L12 21l2.500 1V20.500L12 19v-5.500l9 2.500v-2l-9-5.500"/>')] };
+  const TOOLS = { plate: ['Plates', svg('<path d="M6 3h9l4 4v14H6zM14.500 3v5H19M9.500 17.500l6-6"/>')], traf: ['Traffic', svg('<path d="M12 2.500v6L3 14v2l9-2.500V19l-2.500 1.500V22L12 21l2.500 1V20.500L12 19v-5.500l9 2.500v-2l-9-5.500"/>')] };
   const get = async (u, ms = 45000) => { const r = await fetch(u, { signal: AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined }); if (!r.ok) throw Error(r.status); return r.json(); };
-  const busy = (k, v) => $('x-' + k)?.classList.toggle('busy', v), bar = (id, ...c) => { const b = $(id); b.replaceChildren(...c.filter(Boolean)); b.hidden = false; }, btn = (t, f, label) => { const b = el('button', '', t); b.type = 'button'; b.onclick = f; if (label) b.setAttribute('aria-label', label); return b; };
+  const busy = (k, v) => $('x-' + (k === 'rain' ? 'wx' : k))?.classList.toggle('busy', v), bar = (id, ...c) => { const b = $(id); b.replaceChildren(...c.filter(Boolean)); b.hidden = false; }, btn = (t, f, label) => { const b = el('button', '', t); b.type = 'button'; b.onclick = f; if (label) b.setAttribute('aria-label', label); return b; };
   const pt = f => ({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }), hz = t => zulu(t);
   const point = (c, p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: p });
 
   function tray(open) { $('tray').dataset.open = open; $('pull').setAttribute('aria-expanded', open); }
   function toggle(k) { on[k] = !on[k]; store.set('extra', on); paint(); FN[k](on[k]); }
-  function paint() { for (const k in TOOLS) $('x-' + k)?.setAttribute('aria-pressed', on[k]); }
+  function paint() { for (const k of ['plate', 'traf', 'notam']) $('x-' + k)?.setAttribute('aria-pressed', on[k]); $('x-wx').setAttribute('aria-pressed', on.wx || on.rain); }
 
   // ---------- rain radar ----------
   let frames = [], at = 0, play = null, rainT = 0;
@@ -90,7 +90,11 @@ const Extra = window.Extra = (() => {
     if (!on.notam) return; const F = []; nots.n.forEach((n, i) => { if (!n.p || n.r > 60 || n.lf >= 19500) return; const p = { i, z: ZONE(n) ? 1 : 0, o: OBST(n) ? 1 : 0, a: active(n) ? 1 : 0, n: n.f || n.g ? `${n.f || 'SFC'} – ${n.g || ''}` : '' }; if (!p.o) F.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring(n.p, Math.max(n.r, .6))] }, properties: p }); F.push(point(n.p, p)); });
     map.getSource('x-not').setData({ type: 'FeatureCollection', features: F }); notBar();
   }
-  function notBar() { const old = Date.now() - nots.t * 1000 > 2 * 36e5; bar('xNotam', el('span', old ? 'bad' : '', `NOTAM at ${hz(nots.t * 1000)}${old ? ', old' : ''}`), btn('List', () => { const b = map.getBounds(), c = map.getCenter(), P = { lon: c.lng, lat: c.lat }, R = dist(P, { lon: b.getEast(), lat: b.getNorth() }); notList('NOTAM in this view', nots.n.filter(n => !n.p || (dist(P, { lon: n.p[0], lat: n.p[1] }) < R + n.r)), nots.t); })); }
+  function notBar() { const old = Date.now() - nots.t * 1000 > 2 * 36e5; bar('xNotam', el('span', old ? 'bad' : '', `NOTAM at ${hz(nots.t * 1000)}${old ? ', old' : ''}`), btn('List', () => { const b = map.getBounds(), c = map.getCenter(), P = { lon: c.lng, lat: c.lat }, R = dist(P, { lon: b.getEast(), lat: b.getNorth() }); notList('NOTAM in this view', nots.n.filter(n => !n.p || (dist(P, { lon: n.p[0], lat: n.p[1] }) < R + n.r)), nots.t); }), btn('Hide', () => toggle('notam'), 'Hide NOTAM')); }
+  async function notTab() {      // the list opens at once, and fills in when the NOTAM arrive
+    tray(false); let w; X.show(b => b.append(el('h4', '', 'NOTAM'), w = el('p', 'soft', 'Loading NOTAM for France…'))); if (!on.notam) { on.notam = true; store.set('extra', on); paint(); await notam(true); } else if (!nots) await notam(true);
+    if (!w.isConnected || $('sheet').hidden) return; if (nots && on.notam) $('xNotam').querySelector('button').click(); else w.textContent = 'NOTAM did not load. Try again in a few minutes.';
+  }
   function item(n) {
     const d = el('details', 'nt' + (ZONE(n) ? ' z' : '')), s = el('summary'), t = n.e.replace(/\s*\n\s*/g, ' '); s.append(el('b', '', `${n.i.replace(/^LFFA /, '')}  ${n.f || n.g ? `${n.f || 'SFC'} – ${n.g || ''}  ` : ''}${active(n) ? '' : 'from ' + when(n.b)}`), t.length > 130 ? t.slice(0, 130).replace(/\s\S*$/, '') + '…' : t); d.append(s);
     d.append(el('pre', '', `${n.a}\nFrom ${when(n.b)} to ${when(n.c)}${n.d ? '\nTimes: ' + n.d : ''}\n\n${n.e}`)); return d;
@@ -120,11 +124,32 @@ const Extra = window.Extra = (() => {
     if (near) bar('xTraf', el('span', 'bad', `Traffic ${near.d.toFixed(1)} nm, ${X.mag(bearing(f, near.P), X.varAt(f))}M, ${Math.abs(Math.round(near.dh / 100) * 100)} ft ${near.dh < 0 ? 'below' : 'above'} you`)); else bar('xTraf', el('span', '', `${n} aircraft around here. Not all aircraft are shown.${traf.bad.length ? (traf.bad[0] === 'OGN' ? ' Gliders and SafeSky missing for now.' : ' Transponder traffic missing for now.') : ''}`));
   }
 
-  const FN = { rain, plate, notam, traf: traffic };
+  // ---------- airfield weather: a letter on every airfield that sends a METAR ----------
+  let wxm = new Map(), wxT = 0, wxBusy = false; const GRADE = { V: 'ceiling above 3,000 ft and more than 8 km', M: 'ceiling 1,000 to 3,000 ft, or 5 to 8 km', I: 'below that' };
+  const fresh = m => m && Date.now() - m.obsTime * 1000 < 2 * 36e5;
+  function grade(m) { const c = metarAt(m).c, v = m.visib == null ? null : /\+/.test(m.visib) ? 99 : parseFloat(m.visib); if (c == null && v == null) return null; return c != null && c < 1000 || v != null && v < 3 ? 'I' : c != null && c <= 3000 || v != null && v <= 5 ? 'M' : 'V'; }
+  const wxDraw = () => map.getSource('x-wxs').setData({ type: 'FeatureCollection', features: on.wx ? X.chart.ad.features.filter(f => fresh(wxm.get(f.properties.c)?.m)).map(f => [f, grade(wxm.get(f.properties.c).m)]).filter(q => q[1]).map(([f, g]) => point(f.geometry.coordinates, { i: 'wx' + g, r: g === 'I' ? 0 : g === 'M' ? 1 : 2 })) : [] });
+  async function wx(v) {
+    if (!v) return wxDraw(); if (wxBusy || Date.now() - wxT < 6e5) return wxDraw(); wxBusy = true; const A = X.chart.ad.features.filter(f => /^[A-Z]{4}$/.test(f.properties.c) && /TWR|AFIS|ATIS/.test(f.properties.f || '')).map(f => f.properties.c).sort(); let ok = 0;
+    try { for (let i = 0; i < A.length; i += 40) { try { const j = await getWx(A.slice(i, i + 40)); ok++; for (const m of j.metar) wxm.set(m.icaoId, { m, t: j.taf.find(t => t.icaoId === m.icaoId) }); wxDraw(); } catch { } } } finally { wxBusy = false; } if (ok) wxT = Date.now(); wx.bad = !ok; if (wx.list) wx.list();
+  }
+  const badge = g => { const b = el('span', 'bdg ' + g, g); return b; };
+  function wxTab() {
+    tray(false); const c = map.getCenter(), P = X.fix || { lat: c.lat, lon: c.lng }; X.show(b => {
+      const sw = (k, t) => { const l = el('label', 'sw'), i = el('input'); i.type = 'checkbox'; i.checked = on[k]; i.onchange = () => toggle(k); l.append(i, t); return l; }, box = el('div'), key = el('p', 'wxk');
+      b.append(el('h4', '', 'Weather'), sw('rain', 'Rain radar'), sw('wx', 'Airfield weather on the map')); for (const g in GRADE) key.append(badge(g), GRADE[g], el('br')); b.append(key, box);
+      wx.list = () => { if (!box.isConnected && box.childNodes.length) { wx.list = null; return; } const L = X.chart.ad.features.filter(f => fresh(wxm.get(f.properties.c)?.m)).map(f => ({ p: f.properties, d: dist(P, pt(f)), ...wxm.get(f.properties.c) })).sort((a, b) => a.d - b.d).slice(0, 10); box.replaceChildren(el('h4', '', `Nearest reports${X.fix ? '' : ' to the middle of the map'}`));
+        if (!L.length) box.append(el('p', 'soft', wx.bad ? 'Weather reports need a signal.' : 'Loading…')); for (const q of L) { const d = el('div', 'wxr'), g = grade(q.m), h = el('div'); if (g) h.append(badge(g)); h.append(el('b', '', `${q.p.c} ${q.p.n}`), `  ${Math.round(q.d)} nm`); d.append(h, el('code', '', q.m.rawOb)); if (q.t) { const t = el('details', 'nt'); t.style.border = 0; t.append(el('summary', '', 'Forecast (TAF)'), el('pre', '', q.t.rawTAF)); d.append(t); } box.append(d); } };
+      wx.list(); if (!wxm.size) wx(true);
+    });
+  }
+
+  const FN = { rain, plate, notam, traf: traffic, wx };
   function icons() {
     const plane = (x, fill, edge) => { x.beginPath(); for (const [a, b] of [[0, -11], [8, 9], [0, 5], [-8, 9]]) x.lineTo(a, b); x.closePath(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.lineJoin = 'round'; x.stroke(); x.fillStyle = fill; x.fill(); x.lineWidth = 1.2; x.strokeStyle = edge; x.stroke(); };
     X.icon('tf', 28, x => plane(x, '#0b7f8c', '#053d44')); X.icon('tfw', 28, x => plane(x, '#fff', '#0b7f8c')); X.icon('tfr', 28, x => plane(x, '#e0101f', '#5a0008')); X.icon('tfg', 28, x => plane(x, '#aaa', '#666')); X.icon('tf0', 16, x => { x.beginPath(); x.arc(0, 0, 4.5, 0, 7); x.fillStyle = '#0b7f8c'; x.fill(); x.lineWidth = 2; x.strokeStyle = '#fff'; x.stroke(); });
     X.icon('ntz', 20, x => { x.beginPath(); x.moveTo(0, -8); x.lineTo(8.500, 7); x.lineTo(-8.500, 7); x.closePath(); x.fillStyle = '#c8102e'; x.fill(); x.lineWidth = 1.5; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = '#fff'; x.fillRect(-1, -3.500, 2, 5); x.fillRect(-1, 3, 2, 2); });
+    for (const [g, c] of [['V', '#2f8a1a'], ['M', '#d07c00'], ['I', '#c21f2e']]) X.icon('wx' + g, 26, x => { x.beginPath(); x.arc(0, 0, 10, 0, 7); x.fillStyle = c; x.fill(); x.lineWidth = 2; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = '#fff'; x.font = '700 13px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(g, 0, .8); });
     X.icon('nto', 14, x => { x.beginPath(); x.moveTo(-4, 5); x.lineTo(0, -5); x.lineTo(4, 5); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); x.lineWidth = 1.8; x.strokeStyle = '#a05a00'; x.stroke(); });
   }
   return {
@@ -132,15 +157,17 @@ const Extra = window.Extra = (() => {
       X = o; map = X.map; el = X.el; const below = 'route0'; icons();
       map.addLayer({ id: 'x-low', type: 'background', paint: { 'background-opacity': 0 }, layout: { visibility: 'none' } }, below);      // plates and rain go under this line, NOTAM and traffic above
       map.addSource('x-not', { type: 'geojson', data: E }); map.addSource('x-trf', { type: 'geojson', data: E }); const g = t => ['==', ['geometry-type'], t], P = k => ['==', ['get', k], 1];
+      map.addSource('x-wxs', { type: 'geojson', data: E }); map.addLayer({ id: 'x-wxl', type: 'symbol', source: 'x-wxs', minzoom: 4, layout: { 'icon-image': ['get', 'i'], 'icon-offset': [0, -24], 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, .55, 9, .95], 'icon-allow-overlap': ['step', ['zoom'], false, 7.5, true], 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'r'] } }, below);
       map.addLayer({ id: 'n-f', type: 'fill', source: 'x-not', filter: ['all', g('Polygon'), P('z')], paint: { 'fill-color': '#c8102e', 'fill-opacity': ['case', P('a'), .1, .03] } }, below);
       map.addLayer({ id: 'n-l', type: 'line', source: 'x-not', filter: ['all', g('Polygon'), P('z')], paint: { 'line-color': '#c8102e', 'line-width': 2, 'line-dasharray': [2, 1.500], 'line-opacity': ['case', P('a'), 1, .5] } }, below);
       map.addLayer({ id: 'n-i', type: 'symbol', source: 'x-not', minzoom: 6, filter: ['all', g('Point'), P('z')], layout: { 'icon-image': 'ntz', 'icon-allow-overlap': true, 'icon-size': .85, 'text-field': ['step', ['zoom'], '', 9, ['get', 'n']], 'text-font': FONT, 'text-size': 10.5, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-optional': true }, paint: { 'text-color': '#c8102e', 'text-halo-color': '#fff', 'text-halo-width': 1.6, 'icon-opacity': ['case', P('a'), 1, .55] } }, below);
       map.addLayer({ id: 'n-o', type: 'symbol', source: 'x-not', minzoom: 9, filter: ['all', g('Point'), P('o')], layout: { 'icon-image': 'nto', 'icon-allow-overlap': true } }, below);
       map.addLayer({ id: 'x-tr', type: 'symbol', source: 'x-trf', layout: { 'icon-image': ['get', 'i'], 'icon-rotate': ['get', 'd'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['-', 0, ['get', 'h']], 'text-field': ['step', ['zoom'], '', 7.5, ['get', 't']], 'text-font': FONT, 'text-size': 11, 'text-anchor': 'left', 'text-offset': [1.2, 0], 'text-justify': 'left', 'text-optional': true }, paint: { 'icon-opacity': ['get', 's'], 'text-color': ['case', P('h'), '#c00515', '#064e57'], 'text-halo-color': '#fff', 'text-halo-width': 1.8 } }, 'own');
       const T = $('tools'); for (const k in TOOLS) { const b = el('button'); b.type = 'button'; b.id = 'x-' + k; b.innerHTML = TOOLS[k][1]; b.append(TOOLS[k][0]); b.onclick = () => toggle(k); T.append(b); } paint();
+      $('x-notam').onclick = notTab; $('x-wx').onclick = wxTab;
       $('pull').onclick = () => tray($('tray').dataset.open !== 'true'); $('paperX').onclick = () => { $('paper').hidden = true; $('pages').replaceChildren(); }; map.on('moveend', () => { clearTimeout(live.p); live.p = setTimeout(() => { if (on.plate && !chosen && shown) plate(true); }, 700); });
       document.addEventListener('visibilitychange', () => { if (!document.hidden && shown) this.open(); });
-      setInterval(() => { if (!shown || document.hidden) return; if (on.traf && traf) plot(); if (on.rain && Date.now() - rainT > 3e5 && !play) rain(true); if (on.notam && Date.now() - notT > 12e5) notam(true); }, 3000);
+      setInterval(() => { if (!shown || document.hidden) return; if (on.traf && traf) plot(); if (on.rain && Date.now() - rainT > 3e5 && !play) rain(true); if (on.notam && Date.now() - notT > 12e5) notam(true); if (on.wx && Date.now() - wxT > 6e5 && Date.now() - (wx.t || 0) > 6e4) { wx.t = Date.now(); wx(true); } }, 3000);
     },
     open() { shown = true; if (!map) return; for (const k in FN) if (on[k] && !(k === 'plate' && now)) FN[k](true); },
     close() { shown = false; clearTimeout(timer); clearInterval(play); if (play) { play = null; } },
@@ -149,9 +176,10 @@ const Extra = window.Extra = (() => {
     tapped(b, near, ll, _p, hits) {
       const P = { lon: ll.lng, lat: ll.lat };
       if (on.traf && traf) for (const h of hits({ layers: ['x-tr'] }).slice(0, 2)) { const a = traf.a.find(a => a.x === h.properties.x); if (!a) continue; const d = el('div', 'item plain'), f = X.fix, p = shift(a); d.append(el('h4', '', a.c || KIND[a.k] || 'Aircraft')); for (const t of [[KIND[a.k], a.m].filter(Boolean).join(', '), `${X.ftxt(a.h)} ft, ${a.g} kt, ${Math.abs(a.v) > 100 ? `${a.v > 0 ? 'climbing' : 'descending'} ${X.ftxt(Math.abs(Math.round(a.v / 50) * 50))} ft/min` : 'level'}`, `Seen ${Math.round(a.s + (Date.now() - seenT) / 1000)} s ago by ${a.o}`, f && `${dist(f, { lon: p[0], lat: p[1] }).toFixed(1)} nm, ${X.mag(bearing(f, { lon: p[0], lat: p[1] }), X.varAt(f))}M from you`]) if (t) d.append(el('p', '', t)); b.prepend(d); }
+      near.forEach((n, i) => { const w = wxm.get(n.p.c), box = b.querySelectorAll('.item'), g = w && fresh(w.m) && grade(w.m), at = box[box.length - near.length + i]; if (!w || !fresh(w.m) || !at || n.id !== 'ad') return; const p = el('p', '', w.m.rawOb); if (g) p.prepend(badge(g)); at.querySelector('.btns').before(p); });
       const items = b.querySelectorAll('.item'), ads = near.filter(n => n.id === 'ad' || n.id === 'ul'); near.forEach((n, i) => { const c = n.p.c, box = items[items.length - near.length + i]?.querySelector('.btns'); if (!ads.includes(n) || !/^LF[A-Z]{2}$/.test(c || '') || !box) return; const nb = btn('NOTAM', () => notAt(c, nb)); box.append(nb); list().then(L => { if (L.has(c)) box.append(btn('VFR plate', () => paper(c)), btn('Plate on map', () => { chosen = c; on.plate = true; store.set('extra', on); paint(); X.close(); plate(true); })); }).catch(() => { }); });
       if (on.notam && nots) { const N = nots.n.filter(n => n.p && n.r <= 60 && dist(P, { lon: n.p[0], lat: n.p[1] }) <= Math.max(n.r, 1.5) && (ZONE(n) || (OBST(n) && map.getZoom() >= 9))).sort((x, y) => ZONE(y) - ZONE(x) || x.r - y.r); if (N.length) { const g = el('div'); g.append(el('h4', 'sec', `NOTAM here (${N.length})`)); N.slice(0, 15).forEach(n => g.append(item(n))); const h = b.querySelector('#airH'); h ? b.insertBefore(g, h) : b.append(g); } }
     },
-    get state() { return { on, now, frames, nots, traf, docs }; }, place, tray, paper
+    get state() { return { on, now, frames, nots, traf, docs, wxm }; }, place, tray, paper, grade
   };
 })();

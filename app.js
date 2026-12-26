@@ -656,7 +656,7 @@ for (const id of ['place', 'from', 'to']) {
   el.addEventListener('blur', () => setTimeout(() => $('sug').hidden = true, 150));
 }
 const sv = store.get('form') || {}; for (const i of FIELDS) if (sv[i] != null) $(i).value = sv[i];
-if (!sv.top) $('top').value = 18000;
+if (!sv.top) $('top').value = 18000; if (!$('maxalt').value) $('maxalt').value = 11500;
 fillDep(); addEventListener('DOMContentLoaded', () => { setMode(sv.mode || 'here'); setTab(store.get('tab') || mode); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fillDep(); });
 const redraw = () => requestAnimationFrame(() => { draw(); drawOgi(); Trip.draw(); }); addEventListener('resize', redraw); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', redraw);

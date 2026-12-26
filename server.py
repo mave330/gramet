@@ -159,4 +159,5 @@ class App(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     threading.Thread(target=sky.keep_fresh, daemon=True).start()
+    ThreadingHTTPServer.request_queue_size = 128      # the usual 5 drops files when a phone opens many connections at once
     ThreadingHTTPServer(('', int(os.environ.get('PORT', 8080))), App).serve_forever()

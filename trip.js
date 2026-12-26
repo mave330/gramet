@@ -61,7 +61,7 @@ const Trip = (() => {
   async function levels(D, cols, ter, A, tas, max, ifr) {
     const { pts, total } = D, n = pts.length, east = []; for (const i of [0, n >> 2, n >> 1, n * 3 >> 2, n - 1]) { const p = pts[Math.min(i, n - 1)]; east.push((p.brg - await variation(p) + 360) % 360 < 180); }
     const odd = east.filter(Boolean).length > 2, mixed = east.some(e => e !== odd), mid = ter.filter((_, i) => { const x = i / (ter.length - 1); return x > .06 && x < .94; }), peak = Math.max(...mid), low = Math.min(...ter), list = [];
-    for (let k = 1; k * 1000 <= 45000; k++) { const z = ifr ? k * 1000 : k * 1000 + 500, free = !ifr && z <= low + 3000; if (z > max) break; if (ifr && z < 3000) continue; if (free || (k % 2 === 1) === odd) list.push(mk(z)); }
+    for (let k = 1; k * 1000 <= 45000; k++) { const z = ifr ? k * 1000 : k * 1000 + 500, free = !ifr && z <= low + 3000; if (z > max) break; if (ifr && z < 3000) continue; if (free || (k % 2 === 1) === odd) list.push(mk(z)); if (!ifr && k > 1 && k * 1000 <= Math.min(low + 3000, max)) list.push(mk(k * 1000)); }
     if (!list.some(l => l.ft === A.ft)) list.push({ ...A }); list.sort((a, b) => a.ft - b.ft);
     const runs = ok => { const r = []; cols.forEach((c, i) => { if (ok(c)) { const l = r[r.length - 1]; l && l[1] === i - 1 ? l[1] = i : r.push([i, i]); } }); return r; };
     const where = r => r.length === 1 && r[0][0] === 0 && r[0][1] === cols.length - 1 ? 'all the way' : r.slice(0, 2).map(([a, b]) => a === b ? `near ${Math.round(cols[a].d)} nm` : `${Math.round(cols[a].d)} to ${Math.round(cols[b].d)} nm`).join(', ') + (r.length > 2 ? ', more' : '');
@@ -70,15 +70,19 @@ const Trip = (() => {
       const f = fly(D, l, tas), mine = l.ft === A.ft && l.fl === A.fl || Math.abs(l.ft - A.ft) < 1, zs = c => heightOf(c, l), inn = c => c.x > .03 && c.x < .97, no = [], also = [];
       if (f.share < .3 && !mine) continue;      // too high for so short a trip
       if (peak > l.ft && !mine) { under++; continue; }
-      if (peak > l.ft - 1000) no.push(peak > l.ft ? 'below the terrain' : 'less than 1,000 ft above terrain');
-      const cl = runs(c => inn(c) && at(c, zs(c)).C >= 55), ic = runs(c => inn(c) && iced(at(c, zs(c)))); if (ic.length) no.push(`icing risk ${where(ic)}`); else if (cl.length) (ifr ? also : no).push(`in cloud ${where(cl)}`);
+      if (peak > l.ft - 1000) no.push(peak > l.ft ? 'below the terrain' : 'less than 1,000 ft above terrain'); const low = no.length > 0;
+      const thick = (c, z) => at(c, z).C >= 55, cl = runs(c => inn(c) && thick(c, zs(c))), ic = runs(c => inn(c) && iced(at(c, zs(c)))); if (ic.length) no.push(`icing risk ${where(ic)}`); else if (cl.length) (ifr ? also : no).push(`in cloud ${where(cl)}`);
+      if (!ifr) {      // VFR: stay 1,000 ft above or below cloud, and have a clear way up and down
+        const close = runs(c => { const z = zs(c); return inn(c) && z > 3000 && z > c.elev + 1000 && !thick(c, z) && [-900, -450, 450, 900].some(d => thick(c, z + d)); }); if (close.length && !cl.length) no.push(`less than 1,000 ft from cloud ${where(close)}`);
+        const shut = c => { for (let h = c.elev + 200; h <= zs(c); h += 200) if (thick(c, h)) return true; return false; }, ends = [shut(cols[0]) && 'climb', shut(cols[cols.length - 1]) && 'descent'].filter(Boolean); if (ends.length) no.push(`cloud in the way of the ${ends.join(' and ')}`);
+      }
       const over = runs(c => { const z = zs(c); if (!inn(c)) return false; for (let h = c.elev + 200; h < z - 200; h += 300) if (at(c, h).C >= 55) return at(c, z).C < 55; return false; }); if (!ifr && over.length) also.push(`cloud below you ${where(over)}`);
       const tm = runs(c => inn(c) && cls(read(c, zs(c))) >= 2), tl = runs(c => inn(c) && cls(read(c, zs(c))) >= 1), worst = Math.max(...cols.filter(inn).map(c => cls(read(c, zs(c)))), 0);
       if (tm.length) no.push(`${WORD[worst]} turbulence ${where(tm)}`); else if (tl.length) also.push(`light turbulence ${where(tl)}`);
-      out.push({ ...l, ms: f.ms, wind: f.wind, mine, no, also });
+      out.push({ ...l, ms: f.ms, wind: f.wind, mine, low, no, also });
     }
-    const ok = out.filter(l => !l.no.length), pickOf = L => { if (!L.length) return null; const b = Math.min(...L.map(l => l.ms)), near = L.filter(l => l.ms - b <= Math.max(6e4, b * .01)), m = near.find(l => l.mine); return m || near[0]; };
-    return { list: out, best: pickOf(ok)?.txt ?? null, fast: pickOf(out)?.txt ?? null, mixed, ifr, odd, tas, under: under ? Math.ceil(peak / 100) * 100 : 0, max, up: perf(tas).up };
+    const ok = out.filter(l => !l.no.length), pickOf = L => { if (!L.length) return null; const b = Math.max(...L.map(l => l.wind)), near = L.filter(l => b - l.wind < 1.5), m = near.find(l => l.mine); return m || near[0]; };      // most tailwind or least headwind; if equal, yours or the lowest
+    return { list: out, tail: true, best: pickOf(ok)?.txt ?? null, blown: (pickOf(out.filter(l => !l.low)) || pickOf(out))?.txt ?? null, quick: ok.length ? ok.reduce((a, b) => b.ms < a.ms ? b : a).txt : null, mixed, ifr, odd, tas, under: under ? Math.ceil(peak / 100) * 100 : 0, max, up: perf(tas).up };
   }
 
   // ---------- display ----------
@@ -107,16 +111,20 @@ const Trip = (() => {
     $('tbfacts').replaceChildren(...F.map(([a, b]) => { const li = el('li'); li.append(el('span', '', a), el('div', /moderate|severe/.test(b) ? 'bad' : '', b[0].toUpperCase() + b.slice(1))); return li; }));
   }
   function table(L) {
-    const box = $('lv'); box.replaceChildren(); if (!L) return; const mine = L.list.find(l => l.mine), best = L.list.find(l => l.txt === L.best), fast = L.list.find(l => l.txt === L.fast), gain = l => { const m = Math.round((mine.ms - l.ms) / 6e4); return m > 0 ? `${m} min faster` : m < 0 ? `${-m} min slower` : 'same time'; };
-    const p = el('p', 'pick'); if (best) p.append(el('b', '', `${best.txt}: ${windTxt(best.wind)}`), best === mine ? ' This is the level you chose.' : ` ${gain(best)} ${gain(best) === 'same time' ? 'as' : 'than'} ${mine.txt}.`.replace(/ (\w)/, (_, a) => ' ' + a.toUpperCase())); else p.append(el('b', '', 'No level here is free of trouble.'), ` The best wind is at ${fast.txt}, but: ${fast.no.join('; ')}.`); box.append(p);
-    if (best && fast !== best && best.ms - fast.ms > 6e4) box.append(el('p', 'note', `${fast.txt} would be ${Math.round((best.ms - fast.ms) / 6e4)} min quicker, but: ${fast.no.join('; ')}.`));
-    const u = el('ul'); for (const l of [...L.list].reverse()) { const li = el('li', l === best ? 'best' : ''), b = el('button', '', ''), n = el('div'); b.type = 'button'; b.append(el('b', '', l.txt), el('span', '', `${Math.round(Math.abs(l.wind))} kt ${l.wind >= 0 ? 'tail' : 'head'}`), el('span', '', l.mine ? 'your level' : gain(l))); b.setAttribute('aria-label', `Use ${l.txt}`); b.disabled = l.mine; b.onclick = () => { $('alt').value = l.txt.replace(' ft', '').replace(',', ''); $('f').requestSubmit(); };
+    const box = $('lv'), topb = $('lvtop'); box.replaceChildren(); topb.replaceChildren(); topb.hidden = !L; if (!L) return;
+    const find = t => L.list.find(l => l.txt === t), mine = L.list.find(l => l.mine), best = find(L.best), blown = find(L.blown), quick = find(L.quick), gain = l => { const m = Math.round((mine.ms - l.ms) / 6e4); return m > 0 ? `${m} min faster` : m < 0 ? `${-m} min slower` : 'same time'; };
+    const top = best || blown, p = el('p', 'pick'); p.append(el('b', '', `Best wind: ${top.txt}, ${windTxt(top.wind)}`), top === mine ? 'This is the level you chose.' : `Your ${mine.txt} has ${windTxt(mine.wind)}. ${gain(top) === 'same time' ? 'Both take the same time' : `${top.txt} is ${gain(top)}`}, climb included.`); topb.append(p);
+    if (!best) topb.append(el('p', 'bad', `${L.ifr ? 'No level is free of trouble' : 'Not good VFR weather at any level'}. At ${top.txt}: ${top.no.join('; ')}.`));
+    if (best && blown.wind - best.wind >= 1.5) topb.append(el('p', 'note', `${blown.txt} has better wind (${windTxt(blown.wind)}), but: ${blown.no.join('; ')}.`));
+    if (best && quick !== best && best.ms - quick.ms >= 9e4) topb.append(el('p', 'note', `${quick.txt} gets you there ${Math.round((best.ms - quick.ms) / 6e4)} min sooner, because the climb is shorter.`));
+    const big = Math.max(10, ...L.list.map(l => Math.abs(l.wind)));
+    const u = el('ul'); for (const l of [...L.list].reverse()) { const li = el('li', l === top ? 'best' : ''), b = el('button', '', ''), n = el('div'), w = el('span', 'w' + (l.wind < 0 ? ' hd' : ''), windTxt(l.wind)), bar = el('i'); bar.style.width = Math.abs(l.wind) / big * 100 + '%'; w.append(bar); b.type = 'button'; b.append(el('b', '', l.txt), w, el('span', '', l.mine ? 'your level' : gain(l))); b.setAttribute('aria-label', `Use ${l.txt}`); b.disabled = l.mine; b.onclick = () => { $('alt').value = l.txt.replace(' ft', '').replace(',', ''); $('f').requestSubmit(); };
       if (l.no.length) n.append(el('span', 'bad', l.no.join('; '))); if (l.also.length) n.append(`${l.no.length ? '; ' : ''}${l.also.join('; ')}`); li.append(b); if (n.childNodes.length) li.append(n); u.append(li); } box.append(u);
-    box.append(el('p', 'note', `Tap a level to use it. ${L.ifr ? 'IFR' : 'VFR'} levels for ${L.odd ? 'an eastbound' : 'a westbound'} magnetic track${L.mixed ? ' (part of this route goes the other way, so the rule changes along it)' : ''}, up to ${ftxt(L.max)} ft${L.under ? `; lower ones are left out because the ground rises to about ${ftxt(L.under)} ft` : ''}. Counts the climb and descent at ${ftxt(L.up)} ft/min, with ${L.tas} kt true airspeed at every level; the engine and fuel are not counted. Of levels within a minute of each other, it picks yours, or else the lowest. Airspace is not checked.`));
+    box.append(el('p', 'note', `Tap a level to use it. ${L.ifr ? 'IFR' : 'VFR'} levels for ${L.odd ? 'an eastbound' : 'a westbound'} magnetic track${L.mixed ? ' (part of this route goes the other way, so the rule changes along it)' : ''}, up to ${ftxt(L.max)} ft${L.under ? `; lower ones are left out because the ground rises to about ${ftxt(L.under)} ft` : ''}. Counts the climb and descent at ${ftxt(L.up)} ft/min, with ${L.tas} kt true airspeed at every level; the engine and fuel are not counted. The best one has the most tailwind or the least headwind${L.ifr ? '' : ', keeps you out of cloud and 1,000 ft from it, and leaves the climb and descent clear'}. If winds are within 1.5 kt, it picks yours, or else the lowest. Airspace and oxygen are not checked.`));
   }
   function show(G) {
-    D = G.air || (G.cols?.[0]?.tb ? { ...G, top: Math.min(G.top, G.tbTop || 45000) } : null); tip = null; $('air').hidden = !D && !G.airFail; $('airfail').textContent = G.airFail || ''; $('airok').hidden = !D; if (!D) return;
-    $('lvbox').hidden = !D.lv; table(D.lv); draw(); tell(); summary();
+    D = G.air || (G.cols?.[0]?.tb ? { ...G, top: Math.min(G.top, G.tbTop || 45000) } : null); tip = null; $('air').hidden = !D && !G.airFail; $('airfail').textContent = G.airFail || ''; $('airok').hidden = !D; if (!D) { table(null); return; }
+    { const L = D.lv?.tail ? D.lv : null; $('lvbox').hidden = !L; table(L); } draw(); tell(); summary();
     $('tbnote').textContent = `Worked out by this app from ${D.mname} winds, temperatures, sun, gusts and hills, for a light aircraft. It is an estimate: check the official SIGMET and turbulence charts. Compared with 80 pilot reports over the USA on 26 Dec 2026, mostly airliners, it told rough air from smooth fairly well but missed about two rough reports in five. ${D.noRel ? 'Hills could not be loaded, so turbulence over them is missing.' : ''}`;
   }
   const move = e => { const r = $('tb').getBoundingClientRect(); tip = { x: clamp((e.clientX - r.left - bx.x0) / bx.pw, 0, 1), z: clamp((bx.y1 - (e.clientY - r.top)) / bx.ph, 0, 1) * D.top }; requestAnimationFrame(() => { draw(); tell(); }); };
