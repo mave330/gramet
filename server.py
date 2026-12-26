@@ -2,14 +2,16 @@
 """Serves the Gramet app and fetches one Ogimet chart when someone asks for it.
 
 GET /ogimet?icao=LFPG_LFLL&fl=100&t0=<unix time of departure>&h=<hours>  ->  PNG, or JSON {"error", "icao"}
+GET /chart.json  ->  vector chart of France from open flightmaps, rebuilt here when a new 28-day cycle starts
 GET /wx?ids=LFPG,LFLL  ->  JSON {"metar": [...], "taf": [...]} from aviationweather.gov, kept 5 minutes
 Charts are kept 30 minutes and requests to Ogimet are spaced out and capped, to stay polite to a free site.
 """
-import http.cookiejar, json, os, re, threading, time, urllib.parse, urllib.request
+import chart as ofm
+import gzip, http.cookiejar, json, os, re, threading, time, urllib.parse, urllib.request, zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PUBLIC = {'index.html', 'app.js', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
+PUBLIC = {'index.html', 'app.js', 'map.js', 'maplibre-gl.js', 'maplibre-gl.css', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
 SITE, KEEP, PER_HOUR = 'https://www.ogimet.com', 1800, 60
 cache, stamps, lock = {}, [], threading.Lock()
 
@@ -66,6 +68,31 @@ def reports(ids):
         return body
 
 
+packed = {}
+
+
+def pack(name):  # text files compressed once and kept
+    path = os.path.join(HERE, name); stamp = os.path.getmtime(path)
+    if packed.get(name, (0,))[0] != stamp: packed[name] = (stamp, gzip.compress(open(path, 'rb').read(), 6))
+    return packed[name][1]
+
+
+class Chart:
+    def __init__(self):
+        path = os.path.join(HERE, 'chart.json'); self.body = pack('chart.json'); self.code = re.search(r'"cycle":"(\d+)"', open(path, encoding='utf8').read(200))[1]
+
+    def keep_fresh(self):
+        while True:
+            try:
+                if ofm.cycle()[0] != self.code:
+                    c = ofm.latest(); self.body = gzip.compress(json.dumps(c, separators=(',', ':'), ensure_ascii=False).encode(), 6); self.code = c['cycle']
+            except Exception as e: print('chart update failed, keeping cycle', self.code, repr(e), flush=True)
+            time.sleep(6 * 3600)
+
+
+sky = Chart()
+
+
 class App(SimpleHTTPRequestHandler):
     def __init__(self, *a): super().__init__(*a, directory=HERE)
 
@@ -73,8 +100,17 @@ class App(SimpleHTTPRequestHandler):
         self.send_response(status); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(body)
 
+    def text(self, kind, body):  # compressed, and only sent again when it changed
+        tag = f'"{zlib.crc32(body):x}"'
+        if self.headers.get('If-None-Match') == tag: self.send_response(304); self.send_header('ETag', tag); return self.end_headers()
+        zipped = 'gzip' in self.headers.get('Accept-Encoding', ''); body = body if zipped else gzip.decompress(body)
+        self.send_response(200); self.send_header('Content-Type', kind + '; charset=utf-8'); self.send_header('Content-Length', str(len(body))); self.send_header('ETag', tag); self.send_header('Vary', 'Accept-Encoding')
+        if zipped: self.send_header('Content-Encoding', 'gzip')
+        self.end_headers(); self.wfile.write(body)
+
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
+        if u.path == '/chart.json': return self.text('application/json', sky.body)
         if u.path == '/ogimet':
             q = dict(urllib.parse.parse_qsl(u.query))
             try:
@@ -92,6 +128,8 @@ class App(SimpleHTTPRequestHandler):
             return
         if u.path == '/': self.path = '/index.html'
         if self.path.split('?')[0].lstrip('/') not in PUBLIC: return self.reply(404, 'text/plain', b'Not found')
+        kind = {'js': 'text/javascript', 'css': 'text/css', 'html': 'text/html', 'txt': 'text/plain'}.get(self.path.split('?')[0].rsplit('.', 1)[-1])
+        if kind: return self.text(kind, pack(self.path.split('?')[0].lstrip('/')))
         super().do_GET()
 
     def do_HEAD(self): self.send_response(200 if self.path == '/' else 405); self.end_headers()
@@ -105,4 +143,5 @@ class App(SimpleHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    threading.Thread(target=sky.keep_fresh, daemon=True).start()
     ThreadingHTTPServer(('', int(os.environ.get('PORT', 8080))), App).serve_forever()

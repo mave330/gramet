@@ -597,7 +597,7 @@ const FIELDS = ['place', 'span', 'from', 'to', 'via', 'alt', 'tas', 'top', 'sour
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('gramet.' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('gramet.' + k, JSON.stringify(v)); } catch { } } };
 function say(t, err) { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; }
 function setMode(m) {
-  mode = m; $('mHere').setAttribute('aria-pressed', m === 'here'); $('mRoute').setAttribute('aria-pressed', m === 'route');
+  mode = m;
   document.querySelectorAll('form .here').forEach(e => e.hidden = m !== 'here'); document.querySelectorAll('form .route').forEach(e => e.hidden = m !== 'route');
   $('sug').hidden = true; say(''); srcUI();
   G = store.get('last3.' + m); if (G) show(); else $('out').hidden = true;
@@ -609,7 +609,11 @@ function fillDep() {
   $('dep').value = +keep >= t0 ? keep : t0 + HOUR;
 }
 $('source').onchange = srcUI;
-$('mHere').onclick = () => setMode('here'); $('mRoute').onclick = () => setMode('route');
+function setTab(t) {      // here, route or map
+  store.set('tab', t); for (const [i, k] of [['mHere', 'here'], ['mRoute', 'route'], ['mMap', 'map']]) if (k === t) $(i).setAttribute('aria-current', 'page'); else $(i).removeAttribute('aria-current');
+  $('sug').hidden = true; if (t === 'map') return Map_.open(); Map_.close(); if (t !== mode) setMode(t); else { draw(); drawOgi(); }
+}
+$('mHere').onclick = () => setTab('here'); $('mRoute').onclick = () => setTab('route'); $('mMap').onclick = () => setTab('map');
 $('f').addEventListener('submit', async e => {
   e.preventDefault(); $('sug').hidden = true; document.activeElement?.blur(); $('go').disabled = true; const m = mode;
   store.set('form', { mode, ...Object.fromEntries(FIELDS.map(i => [i, $(i).value])) });
@@ -630,7 +634,7 @@ for (const id of ['place', 'from', 'to']) {
 }
 const sv = store.get('form') || {}; for (const i of FIELDS) if (sv[i] != null) $(i).value = sv[i];
 if (!sv.top) $('top').value = 18000;
-fillDep(); setMode(sv.mode || 'here');
+fillDep(); setMode(sv.mode || 'here'); addEventListener('DOMContentLoaded', () => setTab(store.get('tab') || mode));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fillDep(); });
 const redraw = () => requestAnimationFrame(() => { draw(); drawOgi(); }); addEventListener('resize', redraw); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', redraw);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
