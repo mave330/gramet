@@ -46,6 +46,8 @@ const Map_ = (() => {
     add('rail', 'line', o, 'transportation', { 'line-color': '#7a7a7a', 'line-width': 1, 'line-dasharray': [4, 2] }, { minzoom: 8, filter: cl('rail') });
     add('road', 'line', o, 'transportation', { 'line-color': '#c9a27a', 'line-width': w(7, .5, 12, 2) }, { minzoom: 8, filter: cl('primary', 'trunk', 'secondary') });
     add('mway0', 'line', o, 'transportation', { 'line-color': '#8f4a2b', 'line-width': w(5, 1, 12, 5) }, { filter: cl('motorway') }); add('mway', 'line', o, 'transportation', { 'line-color': '#f0a35e', 'line-width': w(5, .4, 12, 2.6) }, { minzoom: 8, filter: cl('motorway') });
+    const OH = 'osmhi', aw = (...v) => ['match', ['get', 'class'], v, true, false]; add('built', 'fill', OH, 'building', { 'fill-color': '#b9b2a6', 'fill-outline-color': '#8f877a' }, { minzoom: 13 }); add('apron', 'fill', OH, 'aeroway', { 'fill-color': '#cfd3d6' }, { minzoom: 11.5, filter: ['all', ['==', ['geometry-type'], 'Polygon'], aw('apron', 'helipad')] });
+    add('taxi', 'line', OH, 'aeroway', { 'line-color': '#8c959c', 'line-width': w(11, .8, 14, 7) }, { minzoom: 11.5, filter: ['all', ['==', ['geometry-type'], 'LineString'], aw('taxiway')] }); add('taxi1', 'line', OH, 'aeroway', { 'line-color': '#f2c400', 'line-width': w(12, .4, 14, 1.2) }, { minzoom: 12.5, filter: ['all', ['==', ['geometry-type'], 'LineString'], aw('taxiway')] });
     add('border', 'line', o, 'boundary', { 'line-color': '#6b6b6b', 'line-width': 1.6, 'line-dasharray': [5, 2, 1, 2] }, { filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]] });
     const city = (id, f, a, z) => add(id, 'symbol', o, 'place', { 'text-color': '#3c3c3c', 'text-halo-color': '#fffc', 'text-halo-width': 1.4 }, { minzoom: z, filter: f, layout: { 'text-field': ['coalesce', ['get', 'name:latin'], ['get', 'name']], 'text-font': REG, 'text-size': a } });
     city('village', cl('village'), 11, 10.5); city('towns', cl('town'), 12, 8); city('city', cl('city'), w(5, 11, 10, 16), 4.5);
@@ -61,6 +63,7 @@ const Map_ = (() => {
     aero('rwy0', 'line', 'rwy', null, { 'line-color': '#15324f', 'line-width': w(10, 3.4, 13, 9) }, { minzoom: 10 }); aero('rwy', 'line', 'rwy', null, { 'line-color': ['case', ['==', ['get', 'p'], 1], '#15324f', '#fff'], 'line-width': w(10, 1.6, 13, 6.4) }, { minzoom: 10 });
     for (const [id, , col] of ASP) aero('t-' + id, 'symbol', 'asp', null, { 'text-color': col, 'text-halo-color': '#fff', 'text-halo-width': 1.6 }, { minzoom: id === 'nra' || id === 'glider' ? 9.5 : 8, filter: ASP.find(a => a[0] === id)[1],
       layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-font': FONT, 'text-size': 10.5, 'text-offset': [0, 1], 'text-field': ['concat', ['get', 'n'], ['case', ['has', 'c'], ['concat', '  ', ['get', 'c']], ''], '  ', ['get', 's']] } });
+    add('taxin', 'symbol', 'osmhi', 'aeroway', { 'text-color': '#111', 'text-halo-color': '#ffe25c', 'text-halo-width': 2.5 }, { minzoom: 13, filter: ['all', ['match', ['get', 'class'], ['taxiway'], true, false], ['has', 'ref']], layout: { 'symbol-placement': 'line', 'text-field': ['get', 'ref'], 'text-font': FONT, 'text-size': 11, 'text-rotation-alignment': 'viewport' } });
     const lab = { 'text-color': '#15324f', 'text-halo-color': '#fff', 'text-halo-width': 1.6 }, big = ['==', ['get', 'k'], 'AD'];
     aero('nav', 'symbol', 'nav', null, { 'text-color': '#333', 'text-halo-color': '#fff', 'text-halo-width': 1.5 }, { minzoom: 7.5, layout: { 'icon-image': ['get', 'k'], 'icon-allow-overlap': true, 'text-field': ['step', ['zoom'], '', 8.5, ['concat', ['get', 'c'], ' ', ['get', 'f']]], 'text-font': FONT, 'text-size': 10, 'text-anchor': 'left', 'text-offset': [1, 0], 'text-optional': true } });
     aero('pts', 'symbol', 'pts', null, { 'text-color': '#1c56b0', 'text-halo-color': '#fff', 'text-halo-width': 1.5 }, { minzoom: 9.5, layout: { 'icon-image': ['concat', 'rp', ['get', 'k']], 'icon-allow-overlap': true, 'text-field': ['get', 'c'], 'text-font': FONT, 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, .5], 'text-optional': true } });
@@ -74,7 +77,7 @@ const Map_ = (() => {
     ras('ofm'); ras('ofmbase'); style.aero = V;
     const gj = (d, m) => ({ type: 'geojson', data: d, ...m }), E = fc([]), cy = chart.cycle, ra = (k, x) => ({ type: 'raster', tiles: [`${OFMT}.${x}?path=${cy}/${k}/latest`], tileSize: 256, minzoom: 5, maxzoom: 11 });
     return { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', layers: L, sources: {
-      osm: { type: 'vector', tiles: [osmTiles.replace('https:', 'keep:')], maxzoom: 11 }, dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10 },
+      osm: { type: 'vector', tiles: [osmTiles.replace('https:', 'keep:')], maxzoom: 11 }, osmhi: { type: 'vector', tiles: [osmTiles.replace('https:', 'keep:')], minzoom: 11, maxzoom: 14 }, dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10 },
       ofmbase: ra('base', 'jpg'), ofm: ra('aero', 'png'), asp: gj(chart.asp, { tolerance: .2 }), act: gj(chart.act), ad: gj(chart.ad), rwy: gj(chart.rwy), pts: gj(chart.pts), nav: gj(chart.nav), route: gj(E), trail: gj(E), ahead: gj(E), own: gj(E) } };
   }
 
@@ -108,31 +111,70 @@ const Map_ = (() => {
     const mv = fix && fix.gs > 3, v = fix ? varAt(fix) : 0; cell('GS kt', fix && fix.gs != null ? Math.round(fix.gs) : '–'); cell('Track °M', mv && fix.trk != null ? mag(fix.trk, v) : '–'); cell('GPS alt ft', fix && fix.alt != null ? ftxt(Math.round(fix.alt / 10) * 10) : '–');
     const t = target(); $('tgt').hidden = !t; if (t) { const d = fix && dist(fix, t), g = mv && fix.gs > 20 ? fix.gs : null; $('tgtx').textContent = fix ? `${t.c}  ${d < 10 ? d.toFixed(1) : Math.round(d)} nm  ${mag(bearing(fix, t), v)}M${g ? `  ${hm(d / g * HOUR)}  at ${zulu(Date.now() + d / g * HOUR)}` : ''}` : `${t.c}  waiting for GPS`; $('tgtc').hidden = !direct; }
     const s = $('strip'); if (!fix) { s.hidden = true; return; } const A = spaces([fix.lon, fix.lat]).filter(p => p.lf < set.max && p.t !== 'SIV' && p.t !== 'NRA'), f = spaces([fix.lon, fix.lat]).filter(p => p.t === 'SIV' && p.f && p.lf < (fix.alt ?? 3000) + 500)[0];
-    s.hidden = false; s.replaceChildren(el('b', '', 'At your position: '), A.length ? A.slice(0, 3).map(p => `${title(p)} ${p.s}`).join(' · ') + (A.length > 3 ? ` · ${A.length - 3} more` : '') : 'no airspace listed below ' + (set.max >= BIG ? 'any level' : ftxt(set.max) + ' ft'), f ? ` · ${f.f}` : '');
+    s.hidden = false; s.replaceChildren(el('b', '', window.Fly?.place(fix) || 'At your position: '), A.length ? A.slice(0, 3).map(p => `${title(p)} ${p.s}`).join(' · ') + (A.length > 3 ? ` · ${A.length - 3} more` : '') : 'no airspace listed below ' + (set.max >= BIG ? 'any level' : ftxt(set.max) + ' ft'), f ? ` · ${f.f}` : '');
   }
 
   // ---------- airspace under a point ----------
-  function boxes() { for (const f of chart.asp.features) { const c = f.geometry.coordinates[0]; let a = 999, b = 999, d = -999, e = -999; for (const [x, y] of c) { if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; } f.box = [a, b, d, e]; } }
+  const ring = new WeakMap();      // outline of each airspace
+  function boxes() { for (const f of chart.asp.features) { const c = f.geometry.coordinates[0]; let a = 999, b = 999, d = -999, e = -999; for (const [x, y] of c) { if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; } f.box = [a, b, d, e]; ring.set(f.properties, c); } }
   function spaces([x, y]) {
     const o = []; for (const f of chart.asp.features) { const b = f.box; if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; const c = f.geometry.coordinates[0]; let k = false; for (let i = 0, j = c.length - 1; i < c.length; j = i++) if ((c[i][1] > y) !== (c[j][1] > y) && x < (c[j][0] - c[i][0]) * (y - c[i][1]) / (c[j][1] - c[i][1]) + c[i][0]) k = !k; if (k) o.push(f.properties); }
     return o.sort((a, b) => a.lf - b.lf || a.uf - b.uf);
   }
   const NAME = { SIV: 'Flight information', NRA: 'Nature reserve', GLDR: 'Gliding', HPGLDR: 'Paragliding', PARA: 'Parachuting', ACT: '', D: 'Danger', R: 'Restricted', P: 'Prohibited', LFA: 'Low flying', HTZ: 'Helicopter zone' };
   const title = p => `${p.n}${/^(CTR|TMA|CTA|RMZ|TMZ|ATZ|SIV)$/.test(p.t) ? ' ' + p.t : ''}${p.c ? ' ' + p.c : ''}`;
+  const tint = p => /^[RP]$/.test(p.t) ? '#c8202f' : /^(D|TRA|TSA|CBA)$/.test(p.t) ? '#d2601a' : /^(TMZ|RMZ)$/.test(p.t) ? '#d6456b' : p.t === 'SIV' ? '#5c6b76' : p.t === 'NRA' ? '#2e7d32' : /^(CTR|TMA|CTA|ATZ)$/.test(p.t) ? p.c === 'A' ? '#8a1446' : /[BC]/.test(p.c || '') ? '#8e2a86' : p.c === 'D' ? '#1c56b0' : '#3f86b5' : '#6a4fb3';
+  function shape(p) {      // small drawing of the outline
+    const c = ring.get(p), k = Math.cos(c[0][1] * R); let a = 1e9, b = 1e9, d = -1e9, e = -1e9; for (const [x, y] of c) { a = Math.min(a, x * k); d = Math.max(d, x * k); b = Math.min(b, y); e = Math.max(e, y); } const f = Math.min(28 / Math.max(d - a, 1e-6), 20 / Math.max(e - b, 1e-6)), n = Math.max(1, Math.floor(c.length / 60)), t = tint(p);
+    return `<svg viewBox="0 0 32 24"><path d="M${c.filter((_, i) => i % n === 0).map(([x, y]) => `${(16 + (x * k - (a + d) / 2) * f).toFixed(1)} ${(12 - (y - (b + e) / 2) * f).toFixed(1)}`).join('L')}Z" fill="${t}" fill-opacity=".18" stroke="${t}" stroke-width="1.8" stroke-linejoin="round"${/^(CTR|TMZ|RMZ|SIV)$/.test(p.t) ? ' stroke-dasharray="4 2.5"' : ''}/></svg>`;
+  }
+  // Frequency: the airspace's own, or the one of the airfield it is named after
+  function radioOf(p, P) {
+    if (p.f) { const T = p.f.split(', '), n = T[0].replace(/ [\d.]+$/, ''); return T.length > 1 && T.every(t => t.startsWith(n + ' ') && /^[\d.]+$/.test(t.slice(n.length + 1))) ? `${n} ${T.map(t => t.slice(n.length + 1)).join(' or ')}` : p.f; } const want = { CTR: /^(TWR|AFIS)/, TMA: /^APP/, SIV: /^FIS/ }[p.t]; if (!want) return ''; const flat = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(), W = flat(p.n).split(/[ \/-]+/), w = W[0].length < 4 && W[1] ? W[0] + ' ' + W[1] : W[0]; if (w.length < 4 || w === 'PARIS') return ''; let b = null, m = p.t === 'CTR' ? 20 : 110, hits = 0; const far = m;
+    for (const f of chart.ad.features) { const q = f.properties; if (!q.f || !flat(q.n).split(/[ \/-]+/).join(' ').includes(w)) continue; const F = q.f.split(', ').filter(t => want.test(t)), d = dist(P, { lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }); if (F.length && d < far) hits++; if (F.length && d < m) { m = d; b = [q.n, F]; } }
+    return b && hits === 1 ? `${b[0]} ${b[1][0].split(' ')[0]} ${b[1].map(t => t.split(' ').slice(1).join(' ')).join(' or ')}` : '';
+  }
+  async function elevation(P) { const S = 2 ** 11 * 256, x = Math.floor((P.lon + 180) / 360 * S), y = Math.floor((1 - Math.asinh(Math.tan(P.lat * R)) / Math.PI) / 2 * S), d = await tile(11, x >> 8, y >> 8), o = ((y & 255) * 256 + (x & 255)) * 4; return Math.max(0, (d[o] * 256 + d[o + 1] + d[o + 2] / 256 - 32768) * FT); }
+  // The air above the point, cut open: controlled classes fill the width, other zones are frames inside
+  function slice(box, A, ground) {
+    const g = ground ?? 0, W = box.clientWidth, H = box.clientHeight, TOP = 19500, agl = t => /AGL|SFC/.test(t) && !/ or /.test(t), Z = A.map(p => ({ p, lo: p.lo === 'SFC' ? g : Math.max(g, p.lf + (agl(p.lo) ? g : 0)), up: Math.min(TOP, p.uf + (agl(p.up) ? g : 0)) })).filter(z => z.up > z.lo + 20 && z.lo < TOP), CT = z => /^(CTR|TMA|CTA|ATZ)$/.test(z.p.t) && z.p.c;
+    const E = [...new Set([g, TOP, ...Z.flatMap(z => [z.lo, z.up])].map(Math.round))].sort((a, b) => a - b), n = E.length - 1, gh = 28, free = Math.max(H - gh - n * 22, 0), wt = E.slice(1).map((e, i) => Math.sqrt(e - E[i])), sum = wt.reduce((a, b) => a + b, 0), Y = [H - gh]; wt.forEach((w, i) => Y.push(Y[i] - 22 - w / sum * free)); const y = z => Y[E.indexOf(Math.round(z))];
+    const name = z => { if (z >= TOP) return 'FL195'; for (const { p, lo, up } of Z) { if (Math.round(up) === z && /^FL/.test(p.up)) return p.up; if (Math.round(lo) === z && /^FL/.test(p.lo)) return p.lo; } return ftxt(z); };
+    const cls = E.slice(0, -1).map((e, i) => Z.filter(z => CT(z) && z.lo < E[i + 1] - 1 && z.up > e + 1).sort((a, b) => a.p.c < b.p.c ? -1 : 1)[0]?.p || null); let o = '', txt = '';
+    for (let i = 0; i < n;) {
+      let j = i; while (j + 1 < n && (cls[j + 1]?.c || '') === (cls[i]?.c || '')) j++; const p = cls[i], t = p ? tint(p) : '#8b99a4', y1 = Y[j + 1], y0 = Y[i]; if (p) o += `<rect x="0" y="${y1}" width="${W}" height="${y0 - y1}" fill="${t}" fill-opacity=".16"/><rect x="1" y="${y1 + 1}" width="${W - 2}" height="${y0 - y1 - 2}" fill="none" stroke="${t}" stroke-width="2"/>`;
+      let k = i; for (let q = i; q <= j; q++) if (Y[q] - Y[q + 1] > Y[k] - Y[k + 1]) k = q; const h = Y[k] - Y[k + 1]; if (h > 40 || k === i) txt += `<text x="${W / 2}" y="${(Y[k] + Y[k + 1]) / 2 + (h > 44 ? 15 : 7)}" font-size="${h > 70 ? 30 : h > 44 ? 22 : 13}" ${h > 44 ? '' : `dx="${W / 2 - 12}"`} fill="${p ? t : '#74828d'}" class="cl">${p ? p.c : Z.some(z => z.p.t === 'P' && z.lo <= E[k] + 1 && z.up >= E[k + 1] - 1) ? 'P' : 'G'}</text>`; i = j + 1;
+    }
+    Z.filter(z => !CT(z)).sort((a, b) => (b.up - b.lo) - (a.up - a.lo)).slice(0, 4).forEach((z, i) => { const t = tint(z.p), m = 6 + i * 5; o += `<rect x="${m}" y="${y(z.up) + 2}" width="${W - 2 * m}" height="${y(z.lo) - y(z.up) - 4}" rx="3" fill="${t}" fill-opacity=".1" stroke="${t}" stroke-width="2.5" stroke-dasharray="${/^[RP]$/.test(z.p.t) ? '' : '5 3'}"/>`; });
+    for (let i = 1; i <= n; i++) txt += `<text x="${W / 2}" y="${Y[i] + 15}" font-size="12">${name(E[i])}</text>`;
+    const at = fix?.alt != null && fix.gs > 30 && fix.alt > g && fix.alt < TOP ? (() => { let i = 1; while (i < n && E[i] < fix.alt) i++; return Y[i - 1] + (Y[i] - Y[i - 1]) * (fix.alt - E[i - 1]) / (E[i] - E[i - 1]); })() : null;
+    box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Airspace by height, from the ground up to flight level 195">${o}<rect y="${H - gh}" width="${W}" height="${gh}" fill="#8cc63f"/>${txt}<text x="${W / 2}" y="${H - 9}" font-size="13" font-weight="600">${ground == null ? 'ground' : ftxt(ground) + ' ft'}</text>${at ? `<path d="M0 ${at - 6}l10 6-10 6zM${W} ${at - 6}l-10 6 10 6z" fill="#c2187a"/><path d="M8 ${at}H${W - 8}" stroke="#c2187a" stroke-width="1.5"/>` : ''}</svg>`;
+  }
   function sheet(e) {
     const s = $('sheet'), b = $('shin'); b.replaceChildren(); const q = [[e.point.x - 16, e.point.y - 16], [e.point.x + 16, e.point.y + 16]], ll = e.lngLat, P = { lat: ll.lat, lon: ll.lng };
     const seen = new Set(), near = map.queryRenderedFeatures(q, { layers: ['ad', 'ul', 'pts', 'nav', 'act'].filter(l => map.getLayoutProperty(l, 'visibility') !== 'none') }).map(f => ({ p: f.properties, id: f.layer.id, at: { lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] } })).filter(f => { const k = f.id + f.p.c + f.p.n; return !seen.has(k) && seen.add(k); }).sort((x, y) => dist(x.at, P) - dist(y.at, P)).slice(0, 4);
     if (set.view !== 'vector') { const r = 14 / 2 ** (map.getZoom() - 9) * 1.1; let m = r, k; for (const f of chart.ad.features) { const at = { lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }, d = dist(at, P); if (d < m) { m = d; k = { p: f.properties, id: 'ad', at }; } } if (k) near.push(k); }
-    for (const { p, id, at } of near) {
-      const d = el('div', 'item'); d.append(el('h4', '', id === 'act' ? p.k : id === 'pts' ? `${p.c}${p.n !== p.c ? ' ' + p.n : ''}` : p.i || `${p.c} ${p.n}`));
+    s.classList.add('tall'); b.className = 'in whats'; $('sht').hidden = false; const col = el('div', 'slice'), list = el('div', 'found'); b.append(col, list); const sec = (t, i) => { const h = el('h4', 'sec', t); if (i) h.id = i; list.append(h); };
+    if (fix) { const d = dist(fix, P), g = fix.gs > 30 ? fix.gs : +$('tas').value || 110; list.append(el('p', 'from', `${d < 10 ? d.toFixed(1) : Math.round(d)} nm, ${mag(bearing(fix, P), varAt(fix))}M, ${hm(d / g * HOUR)} from you`)); }
+    if (near.length) sec('Waypoints');
+    near.forEach(({ p, id, at }, i) => {
+      const d = el('details', 'item'), m = el('summary'), tx = el('span'); d.open = !i && (id === 'ad' || id === 'ul'); tx.append(el('b', '', id === 'act' ? p.k : id === 'pts' ? `${p.c}${p.n !== p.c ? ' ' + p.n : ''}` : p.i || `${p.c} ${p.n}`));
       const L = id === 'ad' || id === 'ul' ? [[p.k === 'UL' ? 'Microlight field' : p.k === 'AH' || p.k === 'HP' ? 'Heliport' : 'Airfield', p.e != null ? `${ftxt(p.e)} ft` : ''].filter(Boolean).join(', '), p.R, p.f] : id === 'pts' ? [`${p.k ? 'Compulsory' : 'On request'} VFR reporting point${p.a ? ' for ' + p.a : ''}`] : id === 'nav' ? [`${p.k} ${p.f}`] : [p.n, p.s, p.r];
-      for (const t of L) if (t) d.append(el('p', '', t)); if (fix) d.append(el('p', 'soft', `${dist(fix, at).toFixed(1)} nm, ${mag(bearing(fix, at), varAt(fix))}M from you`));
+      tx.append(el('small', '', L[0] || '')); const ic = el('i', 'ic'); ic.innerHTML = { pts: `<svg viewBox="0 0 24 24"><path d="M12 4 21 20H3z" fill="${p.k ? '#1c56b0' : 'none'}" stroke="#1c56b0" stroke-width="2"/></svg>`, nav: '<svg viewBox="0 0 24 24"><path d="M7 4h10l5 8-5 8H7l-5-8z" fill="none" stroke="#0e1f2e" stroke-width="2"/><circle cx="12" cy="12" r="2"/></svg>', act: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="#6a4fb3" stroke-width="2"/></svg>' }[id] || '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="#17304a" stroke-width="2"/><path d="m8 21 8-18" stroke="#17304a" stroke-width="3"/></svg>'; m.append(ic, tx); d.append(m);
+      for (const t of L.slice(1)) if (t) d.append(el('p', '', t)); if (fix) d.append(el('p', 'soft', `${dist(fix, at).toFixed(1)} nm, ${mag(bearing(fix, at), varAt(fix))}M from you`));
       const c = id === 'act' ? 'Point' : p.i || p.c, g = el('div', 'btns'), k = el('button', '', 'Direct to'); k.onclick = () => { if (!fix) return note('Waiting for a GPS position first.'); direct = { ...at, c, from: { lat: fix.lat, lon: fix.lon, c: 'Start' } }; close(); drawRoute(); }; g.append(k);
-      if (/^[A-Z]{4}$/.test(p.c || '') && findAp(p.c)) { const m = el('button', '', 'Gramet to here'); m.onclick = () => { $('from').value = 'My location'; $('via').value = ''; $('to').value = p.c; direct = null; close(); setTab('route'); scrollTo(0, 0); }; g.append(m); } d.append(g); b.append(d);
-    }
-    const A = spaces([ll.lng, ll.lat]); b.append(el('h4', '', A.length ? `Airspace here, lowest first` : 'No airspace listed here'));
-    for (const p of A) { const d = el('details', 'asp'), m = el('summary'); m.append(el('i', 'k-' + p.t + (p.c ? ' c-' + p.c : '')), el('span', '', `${title(p)}`), el('em', '', p.s)); d.append(m); for (const t of [[NAME[p.t] ?? '', p.k || '', p.h ? 'Hours: ' + p.h : ''].filter(Boolean).join('. '), / or /.test(p.lo + p.up) ? `From ${p.lo} to ${p.up}` : '', p.f, p.r]) if (t) d.append(el('p', '', t)); b.append(d); }
-    window.Extra?.tapped(b, near, ll, e.point, dot => map.queryRenderedFeatures(q, dot)); s.hidden = false; $('layers').hidden = true; b.scrollTop = 0;
+      if (/^[A-Z]{4}$/.test(p.c || '') && findAp(p.c)) { const m = el('button', '', 'Gramet to here'); m.onclick = () => { $('from').value = 'My location'; $('via').value = ''; $('to').value = p.c; direct = null; close(); setTab('route'); scrollTo(0, 0); }; g.append(m); } d.append(g); list.append(d);
+    });
+    const A = spaces([ll.lng, ll.lat]), radio = A.filter(p => p.t === 'SIV'), other = A.filter(p => /^(NRA|ACT|LFA)$/.test(p.t)), main = A.filter(p => !radio.includes(p) && !other.includes(p));
+    const row = p => {
+      const d = el('details', 'asp'), m = el('summary'), tx = el('span'), f = radioOf(p, P), ic = el('i', 'ic'); ic.innerHTML = shape(p); if (p.c) ic.append(el('em', '', p.c));
+      tx.append(el('b', '', `${p.n}${/^(CTR|TMA|CTA|RMZ|TMZ|ATZ)$/.test(p.t) ? ' ' + p.t : ''}`), el('small', '', `${NAME[p.t] && p.t !== 'SIV' ? NAME[p.t] + ', ' : ''}${p.lo === 'SFC' ? 'Surface' : / or /.test(p.lo) ? p.s.split(' – ')[0] : p.lo} – ${/ or /.test(p.up) ? p.s.split(' – ')[1] : p.up}`)); const many = f.split(' or ').length; if (f) tx.append(el('small', 'fq', many > 2 ? f.replace(/ [\d.]+ or .*/, `, ${many} frequencies`) : f)); m.append(ic, tx); d.append(m);
+      const T = [many > 2 ? `${f}. The chart does not say which one covers this sector.` : '', f && !p.f ? 'Frequency taken from the airfield, not from the zone itself: check it on the SIA chart.' : '', p.k || '', p.h ? 'Hours: ' + p.h : '', / or /.test(p.lo + p.up) ? `From ${p.lo} to ${p.up}` : '', p.r].filter(Boolean); for (const t of T.length ? T : ['No other details in the chart.']) d.append(el('p', '', t)); list.append(d);
+    };
+    sec('Airspace', 'airH'); if (main.length) main.forEach(row); else list.append(el('p', 'soft', 'None listed here.'));
+    if (radio.length) { sec('Radio services'); radio.forEach(row); } if (other.length) { sec('Other'); other.forEach(row); }
+    window.Extra?.tapped(list, near, ll, e.point, dot => map.queryRenderedFeatures(q, dot)); s.hidden = false; $('layers').hidden = true;
+    slice(col, main, null); const my = slice.n = (slice.n || 0) + 1; elevation(P).then(g => { if (slice.n === my && !s.hidden) slice(col, main, g); }).catch(() => { });
   }
   const close = () => { $('sheet').hidden = true; $('layers').hidden = true; };
 
@@ -151,7 +193,7 @@ const Map_ = (() => {
   function place() {
     if (!map || !fix) return; const mv = fix.gs > 3 && fix.trk != null, p = [fix.lon, fix.lat]; map.getSource('own').setData(fc([dot(p, { i: mv ? 'own' : 'here', b: mv ? fix.trk : 0 })])); map.getSource('trail').setData(fc(trail.length > 1 ? [line(trail)] : []));
     const q = mv && fix.gs > 20 && along(fix, fix.trk, fix.gs / 12); map.getSource('ahead').setData(fc(q ? [line([p, [q.lon, q.lat]]), dot([q.lon, q.lat])] : []));      // five minutes ahead
-    window.Extra?.moved(); if (follow) map.easeTo({ center: p, zoom: Math.max(map.getZoom(), place.done ? 0 : 9.5), bearing: up === 'track' && mv ? fix.trk : up === 'track' ? map.getBearing() : 0, padding: { top: up === 'track' && mv ? map.getContainer().clientHeight * .3 : 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); place.done = true; hud();
+    window.Extra?.moved(); window.Fly?.moved(fix); if (follow) map.easeTo({ center: p, zoom: Math.max(map.getZoom(), place.done ? 0 : 9.5), bearing: up === 'track' && mv ? fix.trk : up === 'track' ? map.getBearing() : 0, padding: (H => { const t = Math.min($('top').offsetHeight, H * .6); return { top: up === 'track' && mv ? t + (H - t) * .3 : t, bottom: 0, left: 0, right: 0 }; })(map.getContainer().clientHeight), duration: 600 }); place.done = true; hud();
   }
   function buttons() { $('bLoc').setAttribute('aria-pressed', follow); $('bUp').textContent = up === 'north' ? 'N up' : 'TRK up'; $('bUp').setAttribute('aria-label', up === 'north' ? 'North up. Tap for track up' : 'Track up. Tap for north up'); }
 
@@ -173,8 +215,9 @@ const Map_ = (() => {
     [, chart] = await Promise.all([lib, data, base]); boxes();
     // base map pieces are fetched by the page, not by the map's worker, so that saved ones are found without signal
     maplibregl.addProtocol('keep', async (q, stop) => { const r = await fetch(q.url.replace('keep:', 'https:'), { signal: stop.signal }); if (!r.ok) throw Error('tile ' + r.status); return { data: await r.arrayBuffer() }; });
-    const v = store.get('mapview'); map = new maplibregl.Map({ container: 'mapc', style: style(), attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 14, minZoom: 4, ...(v ? { center: v.c, zoom: v.z } : { bounds: [[-5.2, 42.2], [8.3, 51.2]] }) });
-    map.touchZoomRotate.disableRotation(); map.addControl(new maplibregl.ScaleControl({ unit: 'nautical', maxWidth: 110 }), 'bottom-left'); map.on('error', e => console.warn(e.error?.message || e)); await new Promise(k => map.once('style.load', k)); icons(); apply(); note(''); window.Extra?.ready({ map, chart, icon, el, note, mag, varAt, close, ftxt, get fix() { return fix; }, set, show: f => { const b = $('shin'); b.replaceChildren(); f(b); $('sheet').hidden = false; $('layers').hidden = true; b.scrollTop = 0; } });
+    const v = store.get('mapview'); map = new maplibregl.Map({ container: 'mapc', style: style(), attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 16, minZoom: 4, ...(v ? { center: v.c, zoom: v.z } : { bounds: [[-5.2, 42.2], [8.3, 51.2]] }) });
+    map.touchZoomRotate.disableRotation(); map.addControl(new maplibregl.ScaleControl({ unit: 'nautical', maxWidth: 110 }), 'bottom-left'); map.on('error', e => console.warn(e.error?.message || e)); await new Promise(k => map.once('style.load', k)); icons(); apply(); note(''); const share = { map, chart, icon, el, note, mag, varAt, close, ftxt, get fix() { return fix; }, set, show: f => { const b = $('shin'); b.replaceChildren(); b.className = 'in'; $('sheet').classList.remove('tall'); $('sht').hidden = true; slice.n = (slice.n || 0) + 1; f(b); $('sheet').hidden = false; $('layers').hidden = true; b.scrollTop = 0; }, legs, target, spaces, radioOf, tint, direct: (at, c) => { direct = { ...at, c, from: { lat: fix.lat, lon: fix.lon, c: 'Start' } }; close(); drawRoute(); } }; window.Extra?.ready(share); window.Fly?.ready(share);
+    map.on('resize', () => { if (follow && fix) setTimeout(place, 50); });
     map.on('click', sheet); map.on('dragstart', () => { follow = false; buttons(); }); map.on('moveend', () => { const c = map.getCenter(); store.set('mapview', { c: [c.lng, c.lat], z: map.getZoom() }); });
     const old = Date.now() > Date.parse(chart.end) + 864e5; $('cyc').textContent = `Chart cycle ${chart.cycle}, valid ${new Date(chart.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} to ${new Date(Date.parse(chart.end) - 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}.`; if (old) { $('cyc').textContent += ' OUT OF DATE: open the app with signal to update.'; $('cyc').className = 'bad'; note('This chart is out of date.'); }
   }
@@ -192,9 +235,9 @@ const Map_ = (() => {
   return {
     async open() {
       $('map').hidden = false; opened = true; try { await (ready ??= init()); } catch (e) { ready = null; console.error(e); return note(e.message); }
-      map.resize(); window.Extra?.open(); await apReady; drawRoute(); if (!$('map').hidden) start(); if (!fix && !store.get('mapview')) { const c = map.getSource('route'); const w = legs(); if (w.length) { const b = new maplibregl.LngLatBounds(); w.forEach(p => b.extend([p.lon, p.lat])); map.fitBounds(b, { padding: 60, duration: 0 }); } }
+      map.resize(); window.Extra?.open(); await apReady; drawRoute(); window.Fly?.open(); if (!$('map').hidden) start(); if (!fix && !store.get('mapview')) { const c = map.getSource('route'); const w = legs(); if (w.length) { const b = new maplibregl.LngLatBounds(); w.forEach(p => b.extend([p.lon, p.lat])); map.fitBounds(b, { padding: 60, duration: 0 }); } }
     },
-    close() { $('map').hidden = true; close(); window.Extra?.close(); if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; } wake?.release().catch(() => { }); wake = null; },
+    close() { $('map').hidden = true; close(); window.Extra?.close(); window.Fly?.close(); if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; } wake?.release().catch(() => { }); wake = null; },
     get map() { return map; }, onFix, spaces: p => spaces(p), get chart() { return chart; }
   };
 })();
