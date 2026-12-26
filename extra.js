@@ -117,7 +117,7 @@ const Extra = window.Extra = (() => {
       const alt = dh == null ? `${Math.round(a.h / 100) * 100} ft` : `${dh < 0 ? '−' : '+'}${String(Math.round(Math.abs(dh) / 100)).padStart(2, '0')}`; F.push(point(p, { x: a.x, d: a.d, i: self ? 'tfg' : hot ? 'tfr' : a.g < 5 && a.k !== 3 ? 'tf0' : [1, 6, 7].includes(a.k) ? 'tfw' : 'tf', t: self ? 'you?' : `${alt}${a.v > 300 ? '↑' : a.v < -300 ? '↓' : ''}${a.c ? '\n' + a.c : ''}`, h: hot ? 1 : 0, s: a.s > 25 ? .55 : 1 }));
     }
     map.getSource('x-trf').setData({ type: 'FeatureCollection', features: F });
-    if (near) bar('xTraf', el('span', 'bad', `Traffic ${near.d.toFixed(1)} nm, ${X.mag(bearing(f, near.P), X.varAt(f))}M, ${Math.abs(Math.round(near.dh / 100) * 100)} ft ${near.dh < 0 ? 'below' : 'above'} you`)); else bar('xTraf', el('span', '', `${n} aircraft around here. Not all aircraft are shown.${traf.bad.length ? ` ${traf.bad[0]} is down.` : ''}`));
+    if (near) bar('xTraf', el('span', 'bad', `Traffic ${near.d.toFixed(1)} nm, ${X.mag(bearing(f, near.P), X.varAt(f))}M, ${Math.abs(Math.round(near.dh / 100) * 100)} ft ${near.dh < 0 ? 'below' : 'above'} you`)); else bar('xTraf', el('span', '', `${n} aircraft around here. Not all aircraft are shown.${traf.bad.length ? (traf.bad[0] === 'OGN' ? ' Gliders and SafeSky missing for now.' : ' Transponder traffic missing for now.') : ''}`));
   }
 
   const FN = { rain, plate, notam, traf: traffic };

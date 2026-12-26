@@ -5,7 +5,7 @@ notams_at(ad)  NOTAM of one airfield, kept 20 minutes
 traffic(la,lo) aircraft around a point: Open Glider Network (gliders, FLARM, SafeSky users who share) + adsb.fi (ADS-B), kept 5 seconds
 plates()       airfields that have a VFR plate;  plate(ad) the SIA's own PDF, unchanged
 """
-import chart as ofm
+import http.client, chart as ofm
 import concurrent.futures, datetime, gzip, http.cookiejar, json, re, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 SOFIA, SIA = 'https://sofia-briefing.aviation-civile.gouv.fr/sofia', 'https://www.sia.aviation-civile.gouv.fr/media/dvd'
@@ -18,7 +18,7 @@ class Down(Exception): pass
 
 def get(url, limit=5_000_000, wait=20):
     try: return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=wait).read(limit)
-    except OSError as e: raise Down(repr(e)[:120])
+    except (OSError, http.client.HTTPException) as e: raise Down(repr(e)[:120])
 
 
 class Kept:
@@ -95,12 +95,16 @@ def _notams_at(ad): return squeeze([sofia('postAeroPibRequest', [('aero[]', ad)]
 
 
 # ---------- traffic ----------
-_turn = threading.Lock()
+_turn, _last = threading.Lock(), {}      # _last: the newest good answer of each source, per area
 
 
 def _traffic(la, lo):
     def ogn():
-        raw = get(f'https://live.glidernet.org/lxml.php?a=0&b={la + 1.3}&c={la - 1.3}&d={lo + 1.8}&e={lo - 1.8}&z=2', wait=8).decode('utf8', 'replace'); out = []
+        u, out = f'https://live.glidernet.org/lxml.php?a=0&b={la + 1.3}&c={la - 1.3}&d={lo + 1.8}&e={lo - 1.8}&z=2', []
+        try: raw = get(u, wait=4)
+        except Down: time.sleep(.5); raw = get(u, wait=4)
+        raw = raw.decode('utf8', 'replace')
+        if '<markers' not in raw: raise Down('not a traffic list')
         for a in re.findall(r'<m a="([^"]*)"', raw):
             f = a.split(',')
             try:
@@ -120,11 +124,14 @@ def _traffic(la, lo):
     out, src, bad = {}, [], []
     with concurrent.futures.ThreadPoolExecutor(2) as ex:
         for name, job in [(n, ex.submit(f)) for n, f in (('OGN', ogn), ('ADS-B', adsb))]:
-            try:
-                for a in job.result():
-                    if a['h'] is not None and (a['x'] not in out or a['s'] < out[a['x']]['s']): out[a['x']] = a
-                src.append(name)
-            except (Down, ValueError, KeyError) as e: bad.append(name); print('traffic', name, repr(e)[:100], flush=True)
+            k, now = (name, la, lo), time.time()
+            try: got = job.result(); _last[k] = (now, got); src.append(name)
+            except (Down, ValueError, KeyError) as e:      # a short gap: go on with the last positions, older by that much; say so only when it lasts
+                print('traffic', name, repr(e)[:100], flush=True); t, had = _last.get(k, (0, []))
+                got = [{**a, 's': a['s'] + round(now - t)} for a in had if a['s'] + now - t <= 60]; (src if now - t < 40 else bad).append(name)
+            for a in got:
+                if a['h'] is not None and (a['x'] not in out or a['s'] < out[a['x']]['s']): out[a['x']] = a
+    for k in [k for k, v in list(_last.items()) if time.time() - v[0] > 300]: _last.pop(k, None)
     if not src: raise Down('no traffic source')
     return gzip.compress(json.dumps({'t': time.time(), 'src': src, 'bad': bad, 'a': list(out.values())}, ensure_ascii=False, separators=(',', ':')).encode(), 3)
 
