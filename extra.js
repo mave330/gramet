@@ -24,7 +24,7 @@ const Extra = window.Extra = (() => {
       const j = await get('https://api.rainviewer.com/public/weather-maps.json', 15000); if (!on.rain) return; rainT = Date.now();
       const N = j.radar.past.slice(-7).map(p => ({ id: 'rain' + p.time, t: p.time * 1000, u: `${j.host}${p.path}/256/{z}/{x}/{y}/2/1_1.png` })), keep = frames.length && at < frames.length - 1 ? frames[at].t : 0;
       for (const f of frames) if (!N.some(n => n.id === f.id) && map.getLayer(f.id)) { map.removeLayer(f.id); map.removeSource(f.id); }
-      for (const f of N) if (!map.getSource(f.id)) { map.addSource(f.id, { type: 'raster', tiles: [f.u], tileSize: 256, maxzoom: 7 }); map.addLayer({ id: f.id, type: 'raster', source: f.id, layout: { visibility: 'none' }, paint: { 'raster-opacity': 0, 'raster-opacity-transition': { duration: 0 }, 'raster-fade-duration': 0 } }, 'x-low'); }
+      for (const f of N) if (!map.getSource(f.id)) { map.addSource(f.id, { type: 'raster', tiles: [f.u], tileSize: 256, maxzoom: 7 }); map.addLayer({ id: f.id, type: 'raster', source: f.id, layout: { visibility: 'none' }, paint: { 'raster-opacity': 0, 'raster-opacity-transition': { duration: 0 }, 'raster-fade-duration': 0 } }, 'f-nra'); }
       frames = N; at = Math.max(0, keep ? N.findIndex(f => f.t === keep) : N.length - 1); if (keep && at < 0) at = N.length - 1; rainBar(); step(at);
     } catch { if (on.rain) frames.length ? null : bar('xRain', el('span', 'bad', 'No rain radar without signal.'), btn('Retry', () => rain(true))); } finally { busy('rain', false); }
   }

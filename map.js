@@ -4,20 +4,21 @@
 const Map_ = (() => {
   let map, chart, ready, watch = null, fix = null, last = null, trail = [], follow = true, up = 'north', direct = null, wake = null, opened = false, osmTiles = 'https://tiles.openfreemap.org/planet/any/{z}/{x}/{y}.pbf';
   const BIG = 9e4, OFMT = 'https://nwy-tiles-api.prod.newaydata.com/tiles/{z}/{x}/{y}', FONT = ['Noto Sans Bold'], REG = ['Noto Sans Regular'];
-  const set = Object.assign({ view: 'vector', max: 11500, act: true, relief: true, up: 'north' }, store.get('map')); up = set.up;
+  const set = Object.assign({ view: 'vector', max: 11500, act: true, relief: true, up: 'north', off: null, hide: [] }, store.get('map')); up = set.up; set.off ??= set.act ? [] : ['glider', 'nra'];      // off: kinds of airspace not drawn; hide: single zones not drawn
   const fc = f => ({ type: 'FeatureCollection', features: f }), line = (c, p = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: c }, properties: p }), dot = (c, p = {}) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: p });
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const note = t => { $('mapmsg').textContent = t || ''; $('mapmsg').hidden = !t; };
 
-  // airspace groups: [name, filter on the "t" and "c" properties, line colour, width, dash, [fill colour, opacity] or [pattern], colour of the soft inner band]
-  const T = ['get', 't'], C = ['get', 'c'], is = (...v) => ['in', T, ['literal', v]], cls = (...v) => ['in', ['coalesce', C, ''], ['literal', v]], NAVY = '#1d2b78', DOTS = [0, 1.7];      // DOTS: round ends make a chain of dots
+  // airspace groups: [name, line colour, width, dash, [fill colour, opacity] or [pattern for small zones], colour of the soft inner band, words for the list]. Every zone carries its group in "g".
+  const NAVY = '#1d2b78', DOTS = [0, 1.7], SMALL = 60;      // DOTS: round ends make a chain of dots. SMALL, in square miles: bigger zones are striped along the edge only
+  const groupOf = p => { const t = p.t, c = p.c || ''; if (t === 'NRA') return 'nra'; if (t === 'SIV') return 'siv'; if (/^(GLDR|HPGLDR|PARA|LFA|HTZ|ACT)$/.test(t)) return 'glider'; if (t === 'CTR' && /^[ABCD]$/.test(c)) return 'ctr'; if (/^(TMA|CTA|CTR)$/.test(t)) return c === 'A' ? 'a' : /[BC]/.test(c) ? 'c' : c === 'D' ? 'd' : 'e'; if (t === 'TMZ') return 'tmz'; if (/^(RMZ|ATZ)$/.test(t)) return 'mz'; return t === 'R' ? 'r' : t === 'P' ? 'p' : 'danger'; };
   const ASP = [
-    ['nra', is('NRA'), '#2e7d32', 1.2, [1, 2], ['#2e7d32', .04]], ['siv', is('SIV'), '#1f8a3a', 3, [0, 4]],
-    ['glider', is('GLDR', 'HPGLDR', 'PARA', 'LFA', 'HTZ'), '#4a6c9e', 1.3, null, ['#4a6c9e', .04]],
-    ['e', ['all', is('TMA', 'CTA', 'CTR'), ['!', cls('A', 'B', 'C', 'D')]], '#14602a', 1.4, null, null, '#58b56a'],
-    ['d', ['all', is('TMA', 'CTA'), cls('D')], NAVY, 1.6, null, null, '#5a78e0'], ['c', ['all', is('TMA', 'CTA'), cls('A', 'B', 'C')], NAVY, 2, null, ['#7d3fb0', .025], '#8a43b8'],
-    ['tmz', is('TMZ'), '#f08c8c', 6, DOTS], ['mz', is('RMZ', 'ATZ'), '#2f6fd0', 1.8, [3, 2], ['#2f6fd0', .05]], ['ctr', ['all', is('CTR'), cls('A', 'B', 'C', 'D')], NAVY, 2.4, [5, 2], ['#ff5a5a', .2], '#7446c0'],
-    ['danger', is('D', 'TRA', 'TSA', 'CBA'), '#b8481c', 1.4, [4, 2], ['hatD']], ['r', is('R'), '#c21f2e', 1.5, null, ['hatR']], ['p', is('P'), '#c21f2e', 2.4, null, ['#c21f2e', .3]],
+    ['nra', '#2e7d32', 1.2, [1, 2], ['#2e7d32', .04], null, 'Nature reserves'], ['siv', '#1f8a3a', 3, [0, 4], null, null, 'Flight information'],
+    ['glider', '#4a6c9e', 1.3, null, ['#4a6c9e', .04], null, 'Gliding, parachutes, models'], ['e', '#14602a', 1.4, null, null, '#58b56a', 'Class E'],
+    ['d', '#2443a8', 1.6, null, null, '#5a78e0', 'Class D'], ['c', '#5b2a9c', 1.8, null, null, '#8a43b8', 'Class B, C'], ['a', '#a3125f', 1.8, null, null, '#dc4a96', 'Class A'],
+    ['tmz', '#f08c8c', 6, DOTS, null, null, 'TMZ'], ['mz', '#2f6fd0', 1.8, [3, 2], ['#2f6fd0', .05], null, 'RMZ, ATZ'],
+    ['danger', '#b8481c', 1.2, [4, 2], ['hatD'], null, 'Danger, military'], ['r', '#c21f2e', 1.2, null, ['hatR'], null, 'Restricted'],
+    ['ctr', NAVY, 2.4, [5, 2], ['#ff5a5a', .2], '#7446c0', 'CTR'], ['p', '#c21f2e', 2.4, null, ['#c21f2e', .3], null, 'Prohibited'],
   ];
 
   // small symbols drawn once: airfields, reporting points, navaids, activities, own aircraft
@@ -58,17 +59,18 @@ const Map_ = (() => {
     city('village', cl('village'), 11, 10.5); city('towns', cl('town'), 12, 8); city('city', cl('city'), w(5, 11, 10, 16), 4.5);
     const V = [];     // aeronautical layers, hidden when the ready-made chart is shown
     const aero = (...a) => { add(...a); V.push(a[0]); };
-    for (const [id, f, col, wd, dash, fill, band] of ASP) {
-      const minzoom = ['ctr', 'c', 'd', 'p'].includes(id) ? 4 : 6.6, dots = dash?.[0] === 0;      // the whole-country view stays readable
-      if (fill) aero('f-' + id, 'fill', 'asp', null, fill[1] ? { 'fill-color': fill[0], 'fill-opacity': fill[1] } : { 'fill-pattern': fill[0] }, { minzoom, filter: f });
-      if (band) aero('b-' + id, 'line', 'asp', null, { 'line-color': band, 'line-opacity': .34, 'line-width': w(6, 1, 9, 6, 11, 11), 'line-offset': w(6, .5, 9, 3, 11, 5.5) }, { minzoom, filter: f });
-      aero('l-' + id, 'line', 'asp', null, { 'line-color': col, 'line-width': w(5, wd * .45, 9, wd, 12, wd * 1.4), ...(id === 'tmz' ? { 'line-offset': w(6, 1, 9, 3, 12, 4), 'line-opacity': .8 } : {}), ...(dash ? { 'line-dasharray': dash } : {}) }, { minzoom, filter: f, ...(dots ? { layout: { 'line-cap': 'round' } } : {}) });
+    for (const [id, col, wd, dash, fill, band] of ASP) {
+      const minzoom = ['ctr', 'a', 'c', 'd', 'p'].includes(id) ? 4 : 6.6, dots = dash?.[0] === 0, stripes = fill && !fill[1];      // the whole-country view stays readable
+      if (fill) aero('f-' + id, 'fill', 'asp', null, stripes ? { 'fill-pattern': fill[0] } : { 'fill-color': fill[0], 'fill-opacity': fill[1] }, { minzoom, filter: sieve(id, 'f') });
+      if (band || stripes) aero('b-' + id, 'line', 'asp', null, { ...(stripes ? { 'line-pattern': fill[0], 'line-opacity': .9 } : { 'line-color': band, 'line-opacity': .3 }), 'line-width': w(6, 1, 9, stripes ? 5 : 6, 11, stripes ? 8 : 11), 'line-offset': w(6, .5, 9, stripes ? 2.5 : 3, 11, stripes ? 4 : 5.5) }, { minzoom, filter: sieve(id, 'b') });
+      aero('l-' + id, 'line', 'asp', null, { 'line-color': col, 'line-width': w(5, wd * .45, 9, wd, 12, wd * 1.4), ...(id === 'tmz' ? { 'line-offset': w(6, 1, 9, 3, 12, 4), 'line-opacity': .8 } : {}), ...(dash ? { 'line-dasharray': dash } : {}) }, { minzoom, filter: sieve(id, 'l'), ...(dots ? { layout: { 'line-cap': 'round' } } : {}) });
     }
     aero('act', 'symbol', 'act', null, {}, { minzoom: 9, layout: { 'icon-image': ['get', 'k'], 'icon-size': .9 } });
     aero('rwy0', 'line', 'rwy', null, { 'line-color': '#2b3350', 'line-width': w(10, 3.4, 13, 9) }, { minzoom: 10 }); aero('rwy', 'line', 'rwy', null, { 'line-color': ['case', ['==', ['get', 'p'], 1], '#2b3350', '#fff'], 'line-width': w(10, 1.6, 13, 6.4) }, { minzoom: 10 });
-    for (const [id, , col] of ASP) aero('t-' + id, 'symbol', 'asp', null, { 'text-color': id === 'tmz' ? '#b5383f' : col, 'text-halo-color': '#fff', 'text-halo-width': 1.6 }, { minzoom: id === 'nra' || id === 'glider' ? 9.5 : id === 'siv' ? 8.5 : 8, filter: ASP.find(a => a[0] === id)[1],
-      layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-font': FONT, 'text-size': 10.5, 'text-offset': [0, 1], 'text-field': id === 'siv' ? ['coalesce', ['get', 'f'], ['get', 'n']] : ['concat', ['get', 'n'], ['case', ['has', 'c'], ['concat', '  ', ['get', 'c']], ''], '  ', ['get', 's']] } });
+    for (const [id, col] of ASP) aero('t-' + id, 'symbol', 'asp', null, { 'text-color': id === 'tmz' ? '#b5383f' : col, 'text-halo-color': '#fff', 'text-halo-width': 1.6 }, { minzoom: id === 'nra' || id === 'glider' ? 9.5 : id === 'siv' ? 8.5 : 8, filter: sieve(id, 't'),
+      layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-font': FONT, 'text-size': 10.5, 'text-offset': [0, 1], 'text-field': id === 'siv' ? ['coalesce', ['get', 'f'], ['get', 'n']] : ['concat', ['get', 'n'], ['case', ['has', 'c'], ['concat', '  ', ['get', 'c']], ''], '  ', ['get', 's'], ['case', ['has', 'also'], ['concat', ', ', ['get', 'also']], '']] } });
     add('taxin', 'symbol', 'osmhi', 'aeroway', { 'text-color': '#111', 'text-halo-color': '#ffe25c', 'text-halo-width': 2.5 }, { minzoom: 13, filter: ['all', ['match', ['get', 'class'], ['taxiway'], true, false], ['has', 'ref']], layout: { 'symbol-placement': 'line', 'text-field': ['get', 'ref'], 'text-font': FONT, 'text-size': 11, 'text-rotation-alignment': 'viewport' } });
+    add('hlf', 'fill', 'hl', null, { 'fill-color': '#ffe000', 'fill-opacity': .22 }, { filter: ['==', ['geometry-type'], 'Polygon'] }); add('hl0', 'line', 'hl', null, { 'line-color': '#111', 'line-width': 6 }); add('hl', 'line', 'hl', null, { 'line-color': '#ffe000', 'line-width': 3.4 }); add('hlp', 'circle', 'hl', null, { 'circle-radius': 5, 'circle-color': '#ffe000', 'circle-stroke-color': '#111', 'circle-stroke-width': 2 }, { filter: ['==', ['geometry-type'], 'Point'] });
     const twr = ['in', 'TWR', ['coalesce', ['get', 'f'], '']], lab = { 'text-color': ['case', twr, '#6a2f9c', '#1d7a45'], 'text-halo-color': '#fff', 'text-halo-width': 1.6 }, big = ['==', ['get', 'k'], 'AD'];
     aero('nav', 'symbol', 'nav', null, { 'text-color': '#333', 'text-halo-color': '#fff', 'text-halo-width': 1.5 }, { minzoom: 7.5, layout: { 'icon-image': ['get', 'k'], 'icon-allow-overlap': true, 'text-field': ['step', ['zoom'], '', 8.5, ['concat', ['get', 'c'], ' ', ['get', 'f']]], 'text-font': FONT, 'text-size': 10, 'text-anchor': 'left', 'text-offset': [1, 0], 'text-optional': true } });
     aero('pts', 'symbol', 'pts', null, { 'text-color': '#7a3fa0', 'text-halo-color': '#fff', 'text-halo-width': 1.5 }, { minzoom: 9.5, layout: { 'icon-image': ['concat', 'rp', ['get', 'k']], 'icon-allow-overlap': true, 'text-field': ['get', 'c'], 'text-font': FONT, 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, .5], 'text-optional': true } });
@@ -84,15 +86,28 @@ const Map_ = (() => {
     const gj = (d, m) => ({ type: 'geojson', data: d, ...m }), E = fc([]), cy = chart.cycle, ra = (k, x) => ({ type: 'raster', tiles: [`${OFMT}.${x}?path=${cy}/${k}/latest`], tileSize: 256, minzoom: 5, maxzoom: 11 });
     return { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', layers: L, sources: {
       osm: { type: 'vector', tiles: [osmTiles.replace('https:', 'keep:')], maxzoom: 11 }, osmhi: { type: 'vector', tiles: [osmTiles.replace('https:', 'keep:')], minzoom: 11, maxzoom: 14 }, dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10 },
-      ofmbase: ra('base', 'jpg'), ofm: ra('aero', 'png'), asp: gj(chart.asp, { tolerance: .2 }), act: gj(chart.act), ad: gj(chart.ad), rwy: gj(chart.rwy), pts: gj(chart.pts), nav: gj(chart.nav), route: gj(E), trail: gj(E), ahead: gj(E), own: gj(E) } };
+      ofmbase: ra('base', 'jpg'), ofm: ra('aero', 'png'), asp: gj(chart.asp, { tolerance: .2 }), act: gj(chart.act), ad: gj(chart.ad), rwy: gj(chart.rwy), pts: gj(chart.pts), nav: gj(chart.nav), hl: gj(E), route: gj(E), trail: gj(E), ahead: gj(E), own: gj(E) } };
   }
 
   // ---------- what to show ----------
+  // The zones to draw: kind ticked, not hidden one by one, starting below the chosen height. A restricted zone with the same shape and heights as a TMA or CTR is drawn once, with it.
+  const keyOf = p => p.n + '|' + p.s, planned = () => legs().length > 1 && parseAlt($('alt').value)?.ft || 3000,      // the level of the trip, if there is one
+    roof = () => set.max || Math.ceil((Math.max(fix?.gs > 30 && fix.alt || 0, planned()) + 1500) / 500) * 500;
+  const shown = p => !set.off.includes(p.g) && !set.hide.includes(keyOf(p)) && p.lf < roof() && !(p.tw && !set.off.includes(p.tw));
+  function sieve(id, k) {
+    const f = ['all', ['==', ['get', 'g'], id], ['<', ['get', 'lf'], roof()]], bad = set.hide.length ? chart.asp.features.filter(q => set.hide.includes(keyOf(q.properties))).map(q => q.properties.id) : []; if (bad.length) f.push(['!', ['in', ['get', 'id'], ['literal', bad]]]);
+    if (id === 'r' || id === 'danger') { f.push(['any', ['!', ['has', 'tw']], ['in', ['get', 'tw'], ['literal', set.off]]]); if (k === 'f') f.push(['<', ['get', 'a'], SMALL]); if (k === 'b') f.push(['>=', ['get', 'a'], SMALL]); } return f;
+  }
   function apply() {
-    store.set('map', set); const vec = set.view === 'vector', vis = (l, v) => map.setLayoutProperty(l, 'visibility', v ? 'visible' : 'none');
+    set.act = !set.off.includes('glider'); store.set('map', set); apply.roof = roof(); const vec = set.view === 'vector', vis = (l, v) => map.setLayoutProperty(l, 'visibility', v ? 'visible' : 'none');
     for (const l of style.aero) vis(l, vec); vis('act', vec && set.act); vis('ofm', !vec); vis('ofmbase', !vec); vis('shade', vec && set.relief);
-    for (const [id, f] of ASP) for (const k of 'fblt') if (map.getLayer(`${k}-${id}`)) map.setFilter(`${k}-${id}`, ['all', f, ['<', ['get', 'lf'], set.max]]);
-    for (const l of ['f-glider', 'l-glider', 't-glider', 'f-nra', 'l-nra', 't-nra']) if (map.getLayer(l)) vis(l, vec && set.act);
+    for (const [id] of ASP) for (const k of 'fblt') if (map.getLayer(`${k}-${id}`)) { map.setFilter(`${k}-${id}`, sieve(id, k)); vis(`${k}-${id}`, vec && !set.off.includes(id)); }
+    const MAIN = ['p', 'ctr', 'r', 'danger', 'a', 'c', 'd'], gone = ASP.filter(a => MAIN.includes(a[0]) && set.off.includes(a[0])).map(a => a[6]), n = set.hide.length, b = $('xHide'); b.hidden = !vec || !n && !gone.length;      // always say when controlled or restricted airspace is off the map
+    if (!b.hidden) { const a = el('button', '', 'Show again'); a.type = 'button'; a.onclick = () => { set.hide = []; set.off = set.off.filter(o => !MAIN.includes(o)); apply(); hud(); }; b.replaceChildren(el('span', '', `Hidden: ${[...(gone.length > 2 ? [gone.length + ' kinds'] : gone), ...(n ? [`${n} zone${n > 1 ? 's' : ''}`] : [])].join(', ')}. Warnings stay on.`), a); } $('bLay').classList.toggle('some', set.off.length > 0); ticks();
+  }
+  function ticks() {      // the list of kinds in the layers panel
+    const box = $('kinds'); box.replaceChildren(...[...ASP].reverse().map(([id, col, , dash, fill, band, t]) => { const l = el('label', 'sw'), i = el('input'), k = el('i', 'kd'); i.type = 'checkbox'; i.checked = !set.off.includes(id); i.onchange = () => { set.off = i.checked ? set.off.filter(o => o !== id) : [...set.off, id]; apply(); hud(); }; k.style.borderColor = col; k.style.borderStyle = dash ? dash[0] === 0 ? 'dotted' : 'dashed' : 'solid'; k.style.background = fill ? fill[1] ? fill[0] + Math.round(Math.max(fill[1], .12) * 255).toString(16).padStart(2, '0') : `repeating-linear-gradient(135deg,${col}88 0 1.5px,#fff 1.5px 5px)` : (band || '#fff') + (band ? '44' : ''); l.append(i, k, t); return l; }));
+    $('kindsNote').hidden = set.view === 'vector'; $('kAll').hidden = !set.off.length;
   }
 
   // ---------- route: the one typed in the Route tab, or a direct-to ----------
@@ -103,7 +118,7 @@ const Map_ = (() => {
     const w = v.map(s => /^my loc/i.test(s) ? fix && { lat: fix.lat, lon: fix.lon, c: 'Start' } : spot(s)).filter(Boolean); return w.length > 1 ? w : [];
   }
   function drawRoute() {
-    if (!map) return; const w = legs(), P = []; for (let i = 1; i < w.length; i++) { const d = dist(w[i - 1], w[i]), n = Math.max(1, Math.round(d / 20)), b = bearing(w[i - 1], w[i]); for (let k = P.length ? 1 : 0; k <= n; k++) { const p = along(w[i - 1], b, d * k / n); P.push([p.lon, p.lat]); } }
+    if (!map) return; if (!set.max && apply.roof !== roof()) apply(); const w = legs(), P = []; for (let i = 1; i < w.length; i++) { const d = dist(w[i - 1], w[i]), n = Math.max(1, Math.round(d / 20)), b = bearing(w[i - 1], w[i]); for (let k = P.length ? 1 : 0; k <= n; k++) { const p = along(w[i - 1], b, d * k / n); P.push([p.lon, p.lat]); } }
     map.getSource('route').setData(fc(P.length ? [line(P)] : [])); hud();
   }
   function target() {      // the end of the leg you are closest to
@@ -117,8 +132,8 @@ const Map_ = (() => {
     if (fix) { cell('GS kt', fix.gs != null ? Math.round(fix.gs) : '–'); if (t) { cell('DIST nm', d < 10 ? d.toFixed(1) : Math.round(d)); cell('ETA', g ? zulu(Date.now() + d / g * HOUR) : '–'); } cell('ALT ft', fix.alt != null ? ftxt(Math.round(fix.alt / 10) * 10) : '–'); }
     $('tgt').hidden = !t; if (t) { $('tgtx').replaceChildren(el('b', '', `Next: ${t.c}`), fix ? `${mag(bearing(fix, t), v)}M${g ? `, ${hm(d / g * HOUR)}` : ''}` : 'waiting for GPS'); $('tgtc').hidden = !direct; }
     compass(mv && fix.gs > 20 && fix.trk != null ? fix.trk - v : null, t && fix ? bearing(fix, t) - v : null);
-    const s = $('strip'); if (!fix) { s.hidden = true; return; } const A = spaces([fix.lon, fix.lat]).filter(p => p.lf < set.max && p.t !== 'SIV' && p.t !== 'NRA'), f = spaces([fix.lon, fix.lat]).filter(p => p.t === 'SIV' && p.f && p.lf < (fix.alt ?? 3000) + 500)[0];
-    s.hidden = false; s.replaceChildren(el('b', '', window.Fly?.place(fix) || 'At your position: '), A.length ? A.slice(0, 3).map(p => `${title(p)} ${p.s}`).join(' · ') + (A.length > 3 ? ` · ${A.length - 3} more` : '') : 'no airspace listed below ' + (set.max >= BIG ? 'any level' : ftxt(set.max) + ' ft'), f ? ` · ${f.f}` : '');
+    const s = $('strip'); if (!fix) { s.hidden = true; return; } const all = spaces([fix.lon, fix.lat]), z = fix.alt ?? 0, gap = p => z < p.lf ? p.lf - z : z > p.uf ? z - p.uf + 1e5 : 0, A = all.filter(p => p.g !== 'siv' && p.g !== 'nra' && shown(p)).sort((a, b) => gap(a) - gap(b) || a.lf - b.lf), f = all.find(p => p.g === 'siv' && p.f && p.lf < z + 500 && p.uf > z), q = f && radioOf(f, fix), n = q ? q.split(' or ').length : 0;      // nearest to your height first
+    s.hidden = false; s.replaceChildren(el('b', '', window.Fly?.place(fix) || 'At your position: '), A.length ? A.slice(0, 2).map(p => `${title(p)} ${p.s}`).join(' · ') + (A.length > 2 ? ` · ${A.length - 2} more` : '') : 'no airspace shown here below ' + ftxt(roof()) + ' ft', q ? ` · ${n > 2 ? q.replace(/ [\d.]+ or .*/, `, ${n} frequencies`) : q}` : '');
   }
 
   function compass(k, to) {      // the part of the rose ahead of you, with the way to your next point in pink
@@ -129,15 +144,17 @@ const Map_ = (() => {
   }
 
   // ---------- airspace under a point ----------
-  const ring = new WeakMap();      // outline of each airspace
-  function boxes() { for (const f of chart.asp.features) { const c = f.geometry.coordinates[0]; let a = 999, b = 999, d = -999, e = -999; for (const [x, y] of c) { if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; } f.box = [a, b, d, e]; ring.set(f.properties, c); } }
+  const ring = new WeakMap(), twin = new WeakMap();      // outline of each airspace; restricted zone that repeats it
+  function boxes() { for (const f of chart.asp.features) { const c = f.geometry.coordinates[0], p = f.properties, k = Math.cos(c[0][1] * R) * 1800; let a = 999, b = 999, d = -999, e = -999, s = 0; for (let i = 1; i < c.length; i++) s += c[i - 1][0] * c[i][1] - c[i][0] * c[i - 1][1]; p.a = Math.round(Math.abs(s) * k); p.id = boxes.n = (boxes.n || 0) + 1; p.g = groupOf(p); for (const [x, y] of c) { if (x < a) a = x; if (x > d) d = x; if (y < b) b = y; if (y > e) e = y; } f.box = [a, b, d, e]; ring.set(f.properties, c); }
+    const air = new Map(); for (const f of chart.asp.features) if (/^(TMA|CTA|CTR)$/.test(f.properties.t)) { const k = f.properties.lf + '|' + f.properties.uf; air.has(k) ? air.get(k).push(f) : air.set(k, [f]); }
+    for (const f of chart.asp.features) { const p = f.properties; if (p.g !== 'r' && p.g !== 'danger') continue; const m = air.get(p.lf + '|' + p.uf)?.find(q => q.box.every((v, i) => Math.abs(v - f.box[i]) < .01) && Math.min(p.a, q.properties.a) >= .97 * Math.max(p.a, q.properties.a)); if (m) { p.tw = m.properties.g; m.properties.also = p.n.split(' ')[0]; twin.set(m.properties, p); } } }
   function spaces([x, y]) {
     const o = []; for (const f of chart.asp.features) { const b = f.box; if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; const c = f.geometry.coordinates[0]; let k = false; for (let i = 0, j = c.length - 1; i < c.length; j = i++) if ((c[i][1] > y) !== (c[j][1] > y) && x < (c[j][0] - c[i][0]) * (y - c[i][1]) / (c[j][1] - c[i][1]) + c[i][0]) k = !k; if (k) o.push(f.properties); }
     return o.sort((a, b) => a.lf - b.lf || a.uf - b.uf);
   }
   const NAME = { SIV: 'Flight information', NRA: 'Nature reserve', GLDR: 'Gliding', HPGLDR: 'Paragliding', PARA: 'Parachuting', ACT: '', D: 'Danger', R: 'Restricted', P: 'Prohibited', LFA: 'Low flying', HTZ: 'Helicopter zone' };
   const title = p => `${p.n}${/^(CTR|TMA|CTA|RMZ|TMZ|ATZ|SIV)$/.test(p.t) ? ' ' + p.t : ''}${p.c ? ' ' + p.c : ''}`;
-  const tint = p => /^[RP]$/.test(p.t) ? '#c21f2e' : /^(D|TRA|TSA|CBA)$/.test(p.t) ? '#b8481c' : p.t === 'TMZ' ? '#d0525a' : p.t === 'RMZ' ? '#2f6fd0' : p.t === 'SIV' ? '#1f8a3a' : p.t === 'NRA' ? '#2e7d32' : /^(CTR|TMA|CTA|ATZ)$/.test(p.t) ? /[ABC]/.test(p.c || '') ? '#7d3fb0' : p.c === 'D' ? '#2f49b0' : '#14602a' : '#4a6c9e';
+  const tint = p => /^[RP]$/.test(p.t) ? '#c21f2e' : /^(D|TRA|TSA|CBA)$/.test(p.t) ? '#b8481c' : p.t === 'TMZ' ? '#d0525a' : p.t === 'RMZ' ? '#2f6fd0' : p.t === 'SIV' ? '#1f8a3a' : p.t === 'NRA' ? '#2e7d32' : /^(CTR|TMA|CTA|ATZ)$/.test(p.t) ? p.c === 'A' ? '#b01a6c' : /[BC]/.test(p.c || '') ? '#7d3fb0' : p.c === 'D' ? '#2f49b0' : '#14602a' : '#4a6c9e';
   function shape(p) {      // small drawing of the outline
     const c = ring.get(p), k = Math.cos(c[0][1] * R); let a = 1e9, b = 1e9, d = -1e9, e = -1e9; for (const [x, y] of c) { a = Math.min(a, x * k); d = Math.max(d, x * k); b = Math.min(b, y); e = Math.max(e, y); } const f = Math.min(28 / Math.max(d - a, 1e-6), 20 / Math.max(e - b, 1e-6)), n = Math.max(1, Math.floor(c.length / 60)), t = tint(p);
     return `<svg viewBox="0 0 32 24"><path d="M${c.filter((_, i) => i % n === 0).map(([x, y]) => `${(16 + (x * k - (a + d) / 2) * f).toFixed(1)} ${(12 - (y - (b + e) / 2) * f).toFixed(1)}`).join('L')}Z" fill="${t}" fill-opacity=".18" stroke="${t}" stroke-width="1.8" stroke-linejoin="round"${/^(CTR|TMZ|RMZ|SIV)$/.test(p.t) ? ' stroke-dasharray="4 2.5"' : ''}/></svg>`;
@@ -179,18 +196,22 @@ const Map_ = (() => {
       const c = id === 'act' ? 'Point' : p.i || p.c, g = el('div', 'btns'), k = el('button', '', 'Direct to'); k.onclick = () => { if (!fix) return note('Waiting for a GPS position first.'); direct = { ...at, c, from: { lat: fix.lat, lon: fix.lon, c: 'Start' } }; close(); drawRoute(); }; g.append(k);
       if (/^[A-Z]{4}$/.test(p.c || '') && findAp(p.c)) { const m = el('button', '', 'Gramet to here'); m.onclick = () => { $('from').value = 'My location'; $('via').value = ''; $('to').value = p.c; direct = null; close(); setTab('route'); scrollTo(0, 0); }; g.append(m); } d.append(g); list.append(d);
     });
-    const A = spaces([ll.lng, ll.lat]), radio = A.filter(p => p.t === 'SIV'), other = A.filter(p => /^(NRA|ACT|LFA)$/.test(p.t)), main = A.filter(p => !radio.includes(p) && !other.includes(p));
+    const raw = spaces([ll.lng, ll.lat]), pair = new Set(raw.map(p => twin.get(p)).filter(Boolean)), A = raw.filter(p => !pair.has(p)), radio = A.filter(p => p.t === 'SIV'), other = A.filter(p => /^(NRA|ACT|LFA)$/.test(p.t)), main = A.filter(p => !radio.includes(p) && !other.includes(p));
     const row = p => {
-      const d = el('details', 'asp'), m = el('summary'), tx = el('span'), f = radioOf(p, P), ic = el('i', 'ic'); ic.innerHTML = shape(p); if (p.c) ic.append(el('em', '', p.c));
-      tx.append(el('b', '', `${p.n}${/^(CTR|TMA|CTA|RMZ|TMZ|ATZ)$/.test(p.t) ? ' ' + p.t : ''}`), el('small', '', `${NAME[p.t] && p.t !== 'SIV' ? NAME[p.t] + ', ' : ''}${p.lo === 'SFC' ? 'Surface' : / or /.test(p.lo) ? p.s.split(' – ')[0] : p.lo} – ${/ or /.test(p.up) ? p.s.split(' – ')[1] : p.up}`)); const many = f.split(' or ').length; if (f) tx.append(el('small', 'fq', many > 2 ? f.replace(/ [\d.]+ or .*/, `, ${many} frequencies`) : f)); m.append(ic, tx); d.append(m);
-      const T = [many > 2 ? `${f}. The chart does not say which one covers this sector.` : '', f && !p.f ? 'Frequency taken from the airfield, not from the zone itself: check it on the SIA chart.' : '', p.k || '', p.h ? 'Hours: ' + p.h : '', / or /.test(p.lo + p.up) ? `From ${p.lo} to ${p.up}` : '', p.r].filter(Boolean); for (const t of T.length ? T : ['No other details in the chart.']) d.append(el('p', '', t)); list.append(d);
+      const d = el('details', 'asp'), m = el('summary'), tx = el('span'), w = twin.get(p), f = radioOf(p, P), ic = el('i', 'ic'); ic.innerHTML = shape(p); if (p.c) ic.append(el('em', '', p.c));
+      tx.append(el('b', '', `${p.n}${/^(CTR|TMA|CTA|RMZ|TMZ|ATZ)$/.test(p.t) ? ' ' + p.t : ''}`), el('small', '', `${NAME[p.t] && p.t !== 'SIV' ? NAME[p.t] + ', ' : ''}${p.lo === 'SFC' ? 'Surface' : / or /.test(p.lo) ? p.s.split(' – ')[0] : p.lo} – ${/ or /.test(p.up) ? p.s.split(' – ')[1] : p.up}`)); const many = f.split(' or ').length; if (f) tx.append(el('small', 'fq', many > 2 ? f.replace(/ [\d.]+ or .*/, `, ${many} frequencies`) : f)); if (w) tx.append(el('small', 'rz', `Also restricted: ${w.n.split(' ')[0]}`));
+      const tk = el('label', 'tk'), cb = el('input'), mark = () => { cb.checked = !set.hide.includes(keyOf(p)) && !set.off.includes(p.g); d.classList.toggle('gone', !cb.checked); }; cb.type = 'checkbox'; cb.setAttribute('aria-label', `Show ${p.n} on the map`); tk.append(cb); tk.onclick = e => e.stopPropagation(); mark();
+      cb.onchange = () => { const K = keyOf(p); if (cb.checked) { set.hide = set.hide.filter(k => k !== K); if (set.off.includes(p.g)) set.off = set.off.filter(o => o !== p.g); } else set.hide = [...set.hide, K]; apply(); hud(); list.dispatchEvent(new Event('marks')); }; list.addEventListener('marks', mark);
+      m.append(ic, tx, tk); d.append(m); d.addEventListener('toggle', () => { if (d.open) { for (const o of list.querySelectorAll('.asp[open]')) if (o !== d) o.open = false; glow(p, P); } else if (!list.querySelector('.asp[open]')) glow(null, P); });
+      const T = [many > 2 ? `${f}. The chart does not say which one covers this sector.` : '', f && !p.f ? 'Frequency taken from the airfield, not from the zone itself: check it on the SIA chart.' : '', p.k || '', p.h ? 'Hours: ' + p.h : '', w ? `${w.n}, same shape and heights.${w.h ? ' Hours: ' + w.h + '.' : ''}${w.r ? '\n' + w.r : ''}` : '', / or /.test(p.lo + p.up) ? `From ${p.lo} to ${p.up}` : '', p.r].filter(Boolean); for (const t of T.length ? T : ['No other details in the chart.']) d.append(el('p', '', t)); list.append(d);
     };
-    sec('Airspace', 'airH'); if (main.length) main.forEach(row); else list.append(el('p', 'soft', 'None listed here.'));
+    glow(null, P); sec('Airspace', 'airH'); { const b = el('button', 'lnk', 'Choose kinds'); b.type = 'button'; b.onclick = () => { close(); $('layers').hidden = false; }; $('airH').append(b); } if (main.length) list.append(el('p', 'soft hint', 'Untick a zone to take it off the map. Tap it to see its outline.')); if (main.length) main.forEach(row); else list.append(el('p', 'soft', 'None listed here.'));
     if (radio.length) { sec('Radio services'); radio.forEach(row); } if (other.length) { sec('Other'); other.forEach(row); }
     window.Extra?.tapped(list, near, ll, e.point, dot => map.queryRenderedFeatures(q, dot)); s.hidden = false; $('layers').hidden = true;
     slice(col, main, null); const my = slice.n = (slice.n || 0) + 1; elevation(P).then(g => { if (slice.n === my && !s.hidden) slice(col, main, g); }).catch(() => { });
   }
-  const close = () => { $('sheet').hidden = true; $('layers').hidden = true; };
+  const glow = (p, P) => map.getSource('hl').setData(fc([...(p ? [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring.get(p)] }, properties: {} }] : []), ...(P ? [dot([P.lon, P.lat])] : [])]));      // the zone being read, and the tapped point
+  const close = () => { $('sheet').hidden = true; $('layers').hidden = true; map?.getSource('hl')?.setData(fc([])); };
 
   // ---------- GPS ----------
   function start() {
@@ -207,7 +228,7 @@ const Map_ = (() => {
   function place() {
     if (!map || !fix) return; const mv = fix.gs > 3 && fix.trk != null, p = [fix.lon, fix.lat]; map.getSource('own').setData(fc([dot(p, { i: mv ? 'own' : 'here', b: mv ? fix.trk : 0 })])); map.getSource('trail').setData(fc(trail.length > 1 ? [line(trail)] : []));
     const go = mv && fix.gs > 20, on = m => { const q = along(fix, fix.trk, fix.gs * m / 60); return [q.lon, q.lat]; }; map.getSource('ahead').setData(fc(go ? [line([p, on(10)]), ...[2, 5, 10].map(m => dot(on(m), { m, b: fix.trk }))] : []));      // ten minutes ahead
-    window.Extra?.moved(); window.Fly?.moved(fix); if (follow) map.easeTo({ center: p, zoom: Math.max(map.getZoom(), place.done ? 0 : 9.5), bearing: up === 'track' && mv ? fix.trk : up === 'track' ? map.getBearing() : 0, padding: (H => { const t = Math.min($('maptop').offsetHeight, H * .6); return { top: up === 'track' && mv ? t + (H - t) * .3 : t, bottom: 40, left: 0, right: 0 }; })(map.getContainer().clientHeight), duration: 600 }); place.done = true; hud();
+    window.Extra?.moved(); window.Fly?.moved(fix); if (follow) map.easeTo({ center: p, zoom: Math.max(map.getZoom(), place.done ? 0 : 9.5), bearing: up === 'track' && mv ? fix.trk : up === 'track' ? map.getBearing() : 0, padding: (H => { const t = Math.min($('maptop').offsetHeight, H * .6); return { top: up === 'track' && mv ? t + (H - t) * .3 : t, bottom: 40, left: 0, right: 0 }; })(map.getContainer().clientHeight), duration: 600 }); place.done = true; if (!set.max && apply.roof !== roof()) apply(); hud();
   }
   function buttons() { $('bLoc').setAttribute('aria-pressed', follow); $('bUp').textContent = up === 'north' ? 'N up' : 'TRK up'; $('bUp').setAttribute('aria-label', up === 'north' ? 'North up. Tap for track up' : 'Track up. Tap for north up'); }
 
@@ -230,7 +251,7 @@ const Map_ = (() => {
     // base map pieces are fetched by the page, not by the map's worker, so that saved ones are found without signal
     maplibregl.addProtocol('keep', async (q, stop) => { const r = await fetch(q.url.replace('keep:', 'https:'), { signal: stop.signal }); if (!r.ok) throw Error('tile ' + r.status); return { data: await r.arrayBuffer() }; });
     const v = store.get('mapview'); map = new maplibregl.Map({ container: 'mapc', style: style(), attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 16, minZoom: 4, ...(v ? { center: v.c, zoom: v.z } : { bounds: [[-5.2, 42.2], [8.3, 51.2]] }) });
-    map.touchZoomRotate.disableRotation(); map.addControl(new maplibregl.ScaleControl({ unit: 'nautical', maxWidth: 110 }), 'bottom-left'); map.on('error', e => console.warn(e.error?.message || e)); await new Promise(k => map.once('style.load', k)); icons(); apply(); note(''); const share = { map, chart, icon, el, note, mag, varAt, close, ftxt, get fix() { return fix; }, set, show: f => { const b = $('shin'); b.replaceChildren(); b.className = 'in'; $('sheet').classList.remove('tall'); $('sht').hidden = true; slice.n = (slice.n || 0) + 1; b.onclick = null; f(b); $('sheet').hidden = false; $('layers').hidden = true; b.scrollTop = 0; }, legs, target, spaces, radioOf, tint, direct: (at, c) => { direct = { ...at, c, from: { lat: fix.lat, lon: fix.lon, c: 'Start' } }; close(); drawRoute(); } }; window.Extra?.ready(share); window.Fly?.ready(share);
+    map.touchZoomRotate.disableRotation(); map.addControl(new maplibregl.ScaleControl({ unit: 'nautical', maxWidth: 110 }), 'bottom-left'); map.on('error', e => console.warn(e.error?.message || e)); await new Promise(k => map.once('style.load', k)); icons(); apply(); note(''); const share = { map, chart, icon, el, note, mag, varAt, close, ftxt, get fix() { return fix; }, set, show: f => { const b = $('shin'); b.replaceChildren(); b.className = 'in'; $('sheet').classList.remove('tall'); $('sht').hidden = true; slice.n = (slice.n || 0) + 1; b.onclick = null; f(b); $('sheet').hidden = false; $('layers').hidden = true; b.scrollTop = 0; }, legs, target, spaces, shown, radioOf, tint, direct: (at, c) => { direct = { ...at, c, from: { lat: fix.lat, lon: fix.lon, c: 'Start' } }; close(); drawRoute(); } }; window.Extra?.ready(share); window.Fly?.ready(share);
     map.on('resize', () => { if (follow && fix) setTimeout(place, 50); });
     map.on('click', sheet); map.on('dragstart', () => { follow = false; buttons(); }); map.on('moveend', () => { const c = map.getCenter(); store.set('mapview', { c: [c.lng, c.lat], z: map.getZoom() }); });
     const old = Date.now() > Date.parse(chart.end) + 864e5; $('cyc').textContent = `Chart cycle ${chart.cycle}, valid ${new Date(chart.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} to ${new Date(Date.parse(chart.end) - 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}.`; if (old) { $('cyc').textContent += ' OUT OF DATE: open the app with signal to update.'; $('cyc').className = 'bad'; note('This chart is out of date.'); }
@@ -241,8 +262,8 @@ const Map_ = (() => {
   $('zIn').onclick = () => map?.zoomIn(); $('zOut').onclick = () => map?.zoomOut();
   $('bLay').onclick = () => { const h = $('layers').hidden; close(); $('layers').hidden = !h; $('saved').textContent = ''; };
   document.querySelectorAll('#map .x').forEach(b => b.onclick = close); $('tgtc').onclick = () => { direct = null; drawRoute(); }; $('strip').onclick = () => { if (fix) sheet({ point: map.project([fix.lon, fix.lat]), lngLat: { lng: fix.lon, lat: fix.lat } }); };
-  $('sView').value = set.view; $('sMax').value = set.max; $('sAct').checked = set.act; $('sRel').checked = set.relief;
-  $('sView').onchange = e => { set.view = e.target.value; apply(); }; $('sMax').onchange = e => { set.max = +e.target.value; apply(); hud(); }; $('sAct').onchange = e => { set.act = e.target.checked; apply(); }; $('sRel').onchange = e => { set.relief = e.target.checked; apply(); };
+  $('sView').value = set.view; $('sMax').value = set.max; $('sRel').checked = set.relief;
+  $('sView').onchange = e => { set.view = e.target.value; apply(); }; $('sMax').onchange = e => { set.max = +e.target.value; apply(); hud(); }; $('kAll').onclick = () => { set.off = []; apply(); hud(); }; $('sRel').onchange = e => { set.relief = e.target.checked; apply(); };
   $('bSave').onclick = () => save().catch(() => { $('saved').textContent = 'Saving needs a signal. Try again later.'; });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && opened && !$('map').hidden) { navigator.wakeLock?.request('screen').then(l => wake = l).catch(() => { }); } });
   buttons();
