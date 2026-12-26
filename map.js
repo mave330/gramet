@@ -4,7 +4,7 @@
 const Map_ = (() => {
   let map, chart, ready, watch = null, fix = null, last = null, trail = [], follow = true, up = 'north', direct = null, wake = null, opened = false, osmTiles = 'https://tiles.openfreemap.org/planet/any/{z}/{x}/{y}.pbf';
   const BIG = 9e4, OFMT = 'https://nwy-tiles-api.prod.newaydata.com/tiles/{z}/{x}/{y}', FONT = ['Noto Sans Bold'], REG = ['Noto Sans Regular'];
-  const set = Object.assign({ view: 'vector', max: 11500, act: true, relief: true, up: 'north', off: null, hide: [] }, store.get('map')); up = set.up; set.off ??= set.act ? [] : ['glider', 'nra'];      // off: kinds of airspace not drawn; hide: single zones not drawn
+  const set = Object.assign({ view: 'vector', max: 11500, act: true, relief: true, up: 'north', strip: true, off: null, hide: [] }, store.get('map')); up = set.up; set.off ??= set.act ? [] : ['glider', 'nra'];      // off: kinds of airspace not drawn; hide: single zones not drawn
   const fc = f => ({ type: 'FeatureCollection', features: f }), line = (c, p = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: c }, properties: p }), dot = (c, p = {}) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: p });
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const note = t => { $('mapmsg').textContent = t || ''; $('mapmsg').hidden = !t; };
@@ -132,7 +132,8 @@ const Map_ = (() => {
     if (fix) { cell('GS kt', fix.gs != null ? Math.round(fix.gs) : '–'); if (t) { cell('DIST nm', d < 10 ? d.toFixed(1) : Math.round(d)); cell('ETA', g ? zulu(Date.now() + d / g * HOUR) : '–'); } cell('ALT ft', fix.alt != null ? ftxt(Math.round(fix.alt / 10) * 10) : '–'); }
     $('tgt').hidden = !t; if (t) { $('tgtx').replaceChildren(el('b', '', `Next: ${t.c}`), fix ? `${mag(bearing(fix, t), v)}M${g ? `, ${hm(d / g * HOUR)}` : ''}` : 'waiting for GPS'); $('tgtc').hidden = !direct; }
     compass(mv && fix.gs > 20 && fix.trk != null ? fix.trk - v : null, t && fix ? bearing(fix, t) - v : null);
-    const s = $('strip'); if (!fix) { s.hidden = true; return; } const all = spaces([fix.lon, fix.lat]), z = fix.alt ?? 0, gap = p => z < p.lf ? p.lf - z : z > p.uf ? z - p.uf + 1e5 : 0, A = all.filter(p => p.g !== 'siv' && p.g !== 'nra' && shown(p)).sort((a, b) => gap(a) - gap(b) || a.lf - b.lf), f = all.find(p => p.g === 'siv' && p.f && p.lf < z + 500 && p.uf > z), q = f && radioOf(f, fix), n = q ? q.split(' or ').length : 0;      // nearest to your height first
+    const s = $('strip'); hud.fly = !!fix && fix.gs > (hud.fly ? 20 : 30); if (!hud.fly || !set.strip) { s.hidden = true; return; }      // in flight only: on above 30 kt, off again below 20
+    const all = spaces([fix.lon, fix.lat]), z = fix.alt ?? 0, gap = p => z < p.lf ? p.lf - z : z > p.uf ? z - p.uf + 1e5 : 0, A = all.filter(p => p.g !== 'siv' && p.g !== 'nra' && shown(p)).sort((a, b) => gap(a) - gap(b) || a.lf - b.lf), f = all.find(p => p.g === 'siv' && p.f && p.lf < z + 500 && p.uf > z), q = f && radioOf(f, fix), n = q ? q.split(' or ').length : 0;      // nearest to your height first
     s.hidden = false; s.replaceChildren(el('b', '', window.Fly?.place(fix) || 'At your position: '), A.length ? A.slice(0, 2).map(p => `${title(p)} ${p.s}`).join(' · ') + (A.length > 2 ? ` · ${A.length - 2} more` : '') : 'no airspace shown here below ' + ftxt(roof()) + ' ft', q ? ` · ${n > 2 ? q.replace(/ [\d.]+ or .*/, `, ${n} frequencies`) : q}` : '');
   }
 
@@ -262,7 +263,7 @@ const Map_ = (() => {
   $('zIn').onclick = () => map?.zoomIn(); $('zOut').onclick = () => map?.zoomOut();
   $('bLay').onclick = () => { const h = $('layers').hidden; close(); $('layers').hidden = !h; $('saved').textContent = ''; };
   document.querySelectorAll('#map .x').forEach(b => b.onclick = close); $('tgtc').onclick = () => { direct = null; drawRoute(); }; $('strip').onclick = () => { if (fix) sheet({ point: map.project([fix.lon, fix.lat]), lngLat: { lng: fix.lon, lat: fix.lat } }); };
-  $('sView').value = set.view; $('sMax').value = set.max; $('sRel').checked = set.relief;
+  $('sView').value = set.view; $('sMax').value = set.max; $('sRel').checked = set.relief; $('sPos').checked = set.strip; $('sPos').onchange = e => { set.strip = e.target.checked; apply(); hud(); };
   $('sView').onchange = e => { set.view = e.target.value; apply(); }; $('sMax').onchange = e => { set.max = +e.target.value; apply(); hud(); }; $('kAll').onclick = () => { set.off = []; apply(); hud(); }; $('sRel').onchange = e => { set.relief = e.target.checked; apply(); };
   $('bSave').onclick = () => save().catch(() => { $('saved').textContent = 'Saving needs a signal. Try again later.'; });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && (window.Log?.on || opened && !$('map').hidden)) { navigator.wakeLock?.request('screen').then(l => wake = l).catch(() => { }); } });

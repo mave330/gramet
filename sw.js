@@ -1,5 +1,5 @@
 // Keeps the app opening without signal: newest files when online, saved ones otherwise.
-const C = 'gramet-v32', TILES = 'gramet-tiles-1', APP = ['./', 'app.js', 'map.js', 'extra.js', 'trip.js', 'fly.js', 'plate.js', 'log.js', 'maplibre-gl.js', 'maplibre-gl.css', 'chart.json', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const C = 'gramet-v33', TILES = 'gramet-tiles-1', APP = ['./', 'app.js', 'map.js', 'extra.js', 'trip.js', 'fly.js', 'plate.js', 'log.js', 'maplibre-gl.js', 'maplibre-gl.css', 'chart.json', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const HOSTS = ['tiles.openfreemap.org', 'nwy-tiles-api.prod.newaydata.com', 's3.amazonaws.com'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(APP.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('gramet-') && n !== C && n !== TILES).map(n => caches.delete(n)))).then(() => self.clients.claim())));
