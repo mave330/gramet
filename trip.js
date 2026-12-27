@@ -55,7 +55,7 @@ const Trip = (() => {
     return { ms: t - dep, wind, share: reached ? level / total : 0 };
   }
   let vary = null;      // magnetic variation from the airfields of the chart
-  const variation = async p => { vary ??= fetch('chart.json').then(r => r.json()).then(j => j.ad.features.filter(f => f.properties.v != null).map(f => [f.geometry.coordinates[0], f.geometry.coordinates[1], f.properties.v])).catch(() => []); let v = 1.5, m = 150; for (const [lon, lat, k] of await vary) { const d = dist(p, { lon, lat }); if (d < m) { m = d; v = k; } } return v; };
+  const variation = async p => { vary ??= chartData().then(j => j.ad.features.filter(f => f.properties.v != null).map(f => [f.geometry.coordinates[0], f.geometry.coordinates[1], f.properties.v])).catch(() => []); let v = 1.5, m = 150; for (const [lon, lat, k] of await vary) { const d = dist(p, { lon, lat }); if (d < m) { m = d; v = k; } } return v; };
   const mk = z => z > 5000 ? { fl: true, ft: z, txt: 'FL' + pad(z / 100, 3) } : { fl: false, ft: z, txt: ftxt(z) + ' ft' };
 
   async function levels(D, cols, ter, A, tas, max, ifr) {

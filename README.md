@@ -18,7 +18,7 @@ Phone web app that shows a vertical weather cross-section for a place or a route
   - Plates: the VFR plate of the nearest airfield, from the SIA (DGAC), laid on the map by `plate.js`. A plate whose position is not certain is only shown as a page.
   - NOTAM: from SOFIA-Briefing (DGAC), with the time they were read. Circles are approximate; the text is what counts.
   - Traffic: [Open Glider Network](https://www.glidernet.org) and [adsb.fi](https://adsb.fi). Many aircraft are not shown. Not for collision avoidance.
-  - Tracks: today's light aircraft (under 7 t, helicopters, gliders, microlights, paragliders, balloons) as thin lines. The feeds only give live positions, so `day.py` asks them every 30 seconds and joins the dots until midnight, in memory, without names or registrations. A new version takes over the tracks of the one it replaces when `NF_HOSTS` (set by Northflank) names the public address.
+  - Tracks: today's light aircraft (under 7 t, helicopters, gliders, microlights, paragliders, balloons) as thin lines. The feeds only give live positions, so `day.py` asks them every 30 seconds and joins the dots until midnight, in memory, without names or registrations. A new version starts the day again: Northflank stops the old one before the new one runs, so publish in the evening.
 
 Run it with `python3 server.py` (no packages needed) and open http://localhost:8080, or build the `Dockerfile` (port 8080).
 On GitHub Pages only the own charts, the map and the rain radar work: Ogimet, METAR, TAF, plates, NOTAM, traffic and tracks need the server.

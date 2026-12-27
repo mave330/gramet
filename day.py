@@ -4,7 +4,7 @@ The free feeds only tell where an aircraft is now, so this asks them every 30 se
 Light aircraft: aeroplanes under 7 tonnes, helicopters, gliders, microlights, paragliders and balloons. Anything seen fast or high once is left out for the day.
 No registration and no name is kept: only the kind, the place, the height and the time.
 """
-import array, gzip, json, math, os, threading, time, urllib.request
+import array, gzip, json, math, threading, time
 import live
 
 BOX, SPOTS, REACH = (41.2, 51.3, -5.4, 9.8), ((43.5, 6), (45.5, -2), (48, 3)), 235      # south, north, west, east; three circles that cover France, in nautical miles
@@ -75,15 +75,6 @@ class Day:
             T = [s.flat() for s in self.tracks.values() if s.t[-1] > since and s.real()]
             return gzip.compress(json.dumps({'id': self.name, 't': self.seen, 'from': self.since, 's': T}, separators=(',', ':')).encode(), 5)
 
-    def refill(self, j):      # what the previous version of this server had collected today
-        with self.lock:
-            if self.tracks or today(j['from']) != self.day: return 0
-            for i, k, t, o in j['s']:
-                s = Track(int(i), int(k)); a = [0, 0, 0, int(t)]
-                for q in range(0, len(o), 4): a = [u + int(v) for u, v in zip(a, o[q:q + 4])]; s.y.append(a[0]); s.x.append(a[1]); s.h.append(a[2]); s.t.append(a[3])
-                if len(s.t) > 1: s.box = (min(s.y), min(s.x), max(s.y), max(s.x)); self.tracks[s.id] = s; self.points += len(s.t)
-            self.n = max(self.tracks, default=0); self.since = int(j['from']); self.name = int(time.time() * 1000); return len(self.tracks)
-
 
 log = Day()
 
@@ -100,10 +91,6 @@ def look(spots=SPOTS, box=BOX):
 
 
 def run():
-    old = [h for h in os.environ.get('NF_HOSTS', '').replace(' ', '').split(',') if h][:1]
-    if old:      # a new version takes over the day from the one it replaces
-        try: print('day: taken over', log.refill(json.loads(gzip.decompress(urllib.request.urlopen(urllib.request.Request(f'https://{old[0]}/day?since=0', headers={'Accept-Encoding': 'gzip'}), timeout=15).read(20_000_000)))), 'tracks', flush=True)
-        except Exception as e: print('day: nothing taken over', repr(e)[:100], flush=True)
     while True:
         t = time.time(); n = 9
         try: planes, ok = look(); n = log.take(planes, time.time()) if ok else 9

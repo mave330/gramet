@@ -20,6 +20,8 @@ const iso = t => new Date(t).toISOString().slice(0, 16);
 
 let mode = 'here', G = null, cur = null, airports = [], fixes = {};
 
+let chartGot; const chartData = () => chartGot ??= fetch('chart.json').then(r => { if (!r.ok) throw Error('The chart could not be loaded.'); return r.json(); }).catch(e => { chartGot = null; throw e; });      // 4 MB: read once
+
 // ---------- airports ----------
 const apReady = fetch('airports.txt').then(r => r.text()).then(t => {
   airports = t.split('\n').map(l => { const [c, i, n, la, lo, e, big] = l.split('|'); return { big: !!big, c, i, n, lat: +la, lon: +lo, e: e === '' ? null : +e, s: n.toLowerCase() }; });
@@ -201,14 +203,24 @@ function tafAt(f, t) {      // prevailing state at time t, plus the lowest TEMPO
   }
   const c = ceil(cl, vv); return { src: 'TAF', t: t * 1000, c, low: low != null && (c == null || low < c) ? low : null, sky: skyTxt(cl), ltx, wx: wx === 'NSW' ? '' : wx };
 }
-const getWx = async ids => { const r = await fetch('wx?ids=' + ids.join(',')); if (!r.ok) throw Error('wx'); return r.json(); };
+const wxHeard = new Map();
+function getWx(ids) {      // the same fields asked twice within two minutes share one answer
+  const k = ids.join(','), o = wxHeard.get(k); if (o && Date.now() - o.t < 12e4) return o.p;
+  const p = fetch('wx?ids=' + k).then(r => { if (!r.ok) throw Error('wx'); return r.json(); }); wxHeard.set(k, { t: Date.now(), p }); p.catch(() => wxHeard.delete(k)); if (wxHeard.size > 8) wxHeard.delete(wxHeard.keys().next().value); return p;
+}
+function wxNear(m, w) {      // the airports whose reports go on the chart
+  if (m !== 'route') { const p = w[0]; return airports.filter(a => a.big || a.c === p.c).map(a => ({ a, d: dist(a, p) })).filter(q => q.d < 45).sort((a, b) => a.d - b.d).slice(0, 12); }
+  const path = makePath(w), S = Array.from({ length: 240 }, (_, i) => path.pos(path.total * i / 239)), near = [];
+  for (const a of airports) if (a.big || w.some(p => p.c === a.c)) { let m = 13, k = -1; S.forEach((p, i) => { if (Math.abs(p.lat - a.lat) < .3) { const d = dist(p, a); if (d < m) { m = d; k = i; } } }); if (k >= 0) near.push({ a, x: k / 239, m, end: w.some(p => p.c === a.c) }); }
+  return near.sort((p, q) => q.end - p.end || p.m - q.m).slice(0, 40);
+}
+const wxEarly = w => { const N = wxNear(mode, w); if (N.length) getWx(N.map(q => q.a.c)); };      // asked while the forecast is on its way
 // g.rep = { marks: [{x, id, e, ...state}], line: [{x0, x1, c, low}] (Here), raw: [text] }
+let later = null;      // METAR and TAF still on their way: the chart is shown without waiting for them
 async function addReports(g, w) {
   try {
     if (g.mode === 'route') {
-      const path = makePath(w), S = Array.from({ length: 240 }, (_, i) => path.pos(path.total * i / 239)), near = [];
-      for (const a of airports) if (a.big || w.some(p => p.c === a.c)) { let m = 13, k = -1; S.forEach((p, i) => { if (Math.abs(p.lat - a.lat) < .3) { const d = dist(p, a); if (d < m) { m = d; k = i; } } }); if (k >= 0) near.push({ a, x: k / 239, m, end: w.some(p => p.c === a.c) }); }
-      near.sort((p, q) => q.end - p.end || p.m - q.m); const pick = near.slice(0, 40); if (!pick.length) return;
+      const pick = wxNear('route', w); if (!pick.length) return;
       const j = await getWx(pick.map(p => p.a.c)), marks = [], raw = [];
       for (const { a, x, end } of pick) {
         const t = g.t0 + (g.t1 - g.t0) * x, M = j.metar.find(m => m.icaoId === a.c), T = j.taf.find(f => f.icaoId === a.c);
@@ -217,7 +229,7 @@ async function addReports(g, w) {
       }
       const o = marks.map((_, i) => i).sort((a, b) => marks[a].x - marks[b].x); g.rep = { marks: o.map(i => marks[i]), raw: o.map(i => raw[i]) };
     } else {
-      const p = w[0], N = airports.filter(a => a.big || a.c === p.c).map(a => ({ a, d: dist(a, p) })).filter(q => q.d < 45).sort((a, b) => a.d - b.d).slice(0, 12); if (!N.length) return;
+      const N = wxNear('here', w); if (!N.length) return;
       const j = await getWx(N.map(q => q.a.c)), get = (L) => { for (const { a, d } of N) { const f = L.find(m => m.icaoId === a.c); if (f) return { f, a, d }; } };
       const M = get(j.metar), T = get(j.taf), marks = [], line = [], raw = [], who = [];
       if (M && Date.now() - M.f.obsTime * 1000 < 2 * HOUR) { marks.push({ ...metarAt(M.f), x: clamp((Date.now() - g.t0) / (g.t1 - g.t0), 0, 1), id: M.a.c, e: (M.f.elev ?? 0) * FT, end: true, at: Date.now() }); raw.push(M.f.rawOb); who.push(M); }
@@ -307,12 +319,17 @@ async function flight(path, dep, A, tas) {
 }
 
 async function ogimet() {
-  let w, t0 = Math.floor(Date.now() / HOUR) * HOUR, h, fl = 100, A, tas, nm = 0, F, air = null, airFail = ''; const swaps = [];
-  if (mode === 'here') { w = [await resolve('place')]; h = Math.min(+$('span').value, 87); say('Getting the forecast…');
-    try {
+  let w, t0 = Math.floor(Date.now() / HOUR) * HOUR, h, fl = 100, A, tas, nm = 0, F, air = null, airFail = '', side; const swaps = [];
+  const no = new Set(), pick = p => {      // Ogimet only knows bigger airports
+    let b = null, m = 60; for (const a of airports) if (a.big && !no.has(a.c)) { const d = dist(a, p); if (d < m) { m = d; b = a; } }
+    if (!b) throw Error('Ogimet knows no airport near ' + (p.here ? 'you' : p.c) + '. Choose another chart.');
+    return b;
+  };
+  if (mode === 'here') { w = [await resolve('place')]; h = Math.min(+$('span').value, 87);
+    side = (async () => { try {      // the forecast for turbulence, while Ogimet draws
       const [q] = await weather([w[0]], t0, t0 + h * HOUR, 'gfs_seamless', 18000, false), cols = []; for (let k = 0; k <= h; k++) { const P = profile(q, k); if (P) cols.push({ ...P, t: t0 + k * HOUR, x: k / h }); } if (cols.length < 4) throw Error('No forecast here.');
       air = { mname: 'GFS', cols, ter: [cols[0].elev, cols[0].elev], top: 18000, t0, t1: t0 + h * HOUR }; air.noRel = !await Trip.addTurb(cols, [w[0]]);
-    } catch (e) { console.warn(e); air = null; airFail = 'The turbulence forecast could not be loaded. ' + e.message; }
+    } catch (e) { console.warn(e); air = null; airFail = 'The turbulence forecast could not be loaded. ' + e.message; } })();
   }
   else {
     A = parseAlt($('alt').value); tas = +$('tas').value;
@@ -322,19 +339,14 @@ async function ogimet() {
     w = [await resolve('from')];
     for (const v of $('via').value.split(/[\s,]+/).filter(Boolean)) { const a = findAp(v); if (!a) throw Error(`I don't know the airport "${v}".`); w.push(a); }
     w.push(await resolve('to')); const path = makePath(w); nm = path.total; if (nm < 3) throw Error('Departure and destination are the same place. Use the Here tab.');
-    say('Working out the flight time…'); t0 = Math.max(+$('dep').value, t0); 
+    say('Working out the flight time…'); wxEarly(w.map(p => p.here ? pick(p) : p)); t0 = Math.max(+$('dep').value, t0); 
     try {
       const top = airTop(A), r = await along3(path, t0, A, tas, 'gfs_seamless', 'GFS', 18000, false); F = { ms: r.t - t0, tail: r.hw };
       air = { mname: 'GFS', cols: r.cols, ter: r.ter || r.cols.map(c => c.elev), top, A, total: nm, t0, t1: r.t, wp: w.map((p, i) => ({ x: path.at[i] / nm, n: p.here ? 'Me' : p.c })) }; await addAir(air, r, A, tas);
     } catch (e) { console.warn(e); air = null; airFail = 'The best level and turbulence could not be worked out. ' + e.message; }
     F ||= await flight(path, t0, A, tas); h = Math.max(1, Math.round(F.ms / HOUR)); fl = Math.round(A.ft / 100);
   }
-  const no = new Set(), pick = p => {      // Ogimet only knows bigger airports
-    let b = null, m = 60; for (const a of airports) if (a.big && !no.has(a.c)) { const d = dist(a, p); if (d < m) { m = d; b = a; } }
-    if (!b) throw Error('Ogimet knows no airport near ' + (p.here ? 'you' : p.c) + '. Choose another chart.');
-    return b;
-  };
-  const use = w.map(p => p.here ? pick(p) : p);
+  const use = w.map(p => p.here ? pick(p) : p); if (side) wxEarly(use);
   for (let go = 0; ; go++) {
     const codes = use.map(p => p.c).filter((c, i, a) => c !== a[i - 1]);
     if (mode === 'route' && codes.length < 2) throw Error('For Ogimet, both ends fall on the same airport. Choose another chart.');
@@ -343,11 +355,11 @@ async function ogimet() {
     if (r.ok && r.headers.get('content-type') === 'image/png') {
       const b = await r.blob(), img = await new Promise(k => { const f = new FileReader(); f.onload = () => k(f.result); f.readAsDataURL(b); });
       use.forEach((p, i) => { if (p.c !== w[i].c) swaps.push(w[i].here ? `your position is shown as ${p.c} (${p.n}), ${Math.round(dist(p, w[i]))} nm away` : `${w[i].c} is not in Ogimet, so ${p.c} (${p.n}), ${Math.round(dist(p, w[i]))} nm away, is used`); });
-      const t1 = t0 + h * HOUR, s = swaps.join('; ');
+      say('Finishing the chart…'); await side; const t1 = t0 + h * HOUR, s = swaps.join('; ');
       const g = { mode, img, air, airFail, t0, t1, elev: use[0].e ?? 0, made: Date.now(), title: w.map(p => p.here ? 'My location' : p.c).join(' → '),
         sub: mode === 'here' ? `From ${day(t0)} ${zulu(t0)} to ${day(t1)} ${zulu(t1)}` : `${day(t0)}, off ${zulu(t0)}, arriving ${zulu(toMin(t0 + F.ms))}. ${Math.round(nm)} nm in ${hm(F.ms)} at ${tas} kt, ${A.txt}, ${F.tail == null ? 'wind not included' : windTxt(F.tail)}. Ogimet draws whole hours, so its chart runs ${zulu(t0)} to ${zulu(t1)}.`,
         short: s ? s[0].toUpperCase() + s.slice(1) + '.' : '' };
-      say('Getting METAR and TAF…'); await addReports(g, use); return g;
+      later = addReports(g, use); return g;
     }
     if (!(r.headers.get('content-type') || '').includes('json')) throw Error('This copy of the app has no Ogimet server. Choose one of the "My chart" options.');
     const e = await r.json().catch(() => ({})), i = use.findIndex(p => p.c === e.icao);
@@ -382,7 +394,7 @@ async function build() {
   const top = +$('top').value, model = $('source').value, mname = $('source').selectedOptions[0].text.replace('My chart: ', '');
   const g = { mode, top, mname, made: Date.now(), south: false };
   if (mode === 'here') {
-    const p = await resolve('place'); say('Getting the forecast…');
+    const p = await resolve('place'); say('Getting the forecast…'); wxEarly([p]); Trip.relief([p]).catch(() => { });
     const n = +$('span').value, t0 = Math.floor(Date.now() / HOUR) * HOUR;
     g.south = p.lat < 0; const [w] = await weather([p], t0, t0 + n * HOUR, model, top);
     g.cols = []; for (let k = 0; k <= n; k++) { const P = profile(w, k); if (P) g.cols.push({ ...P, t: t0 + k * HOUR }); }
@@ -391,7 +403,7 @@ async function build() {
     g.t0 = t0; g.t1 = e; g.title = p.here ? 'My location' : `${p.c} ${p.n}`;
     g.sub = `${p.near ? p.near[0].toUpperCase() + p.near.slice(1) + '. ' : ''}From ${day(t0)} ${zulu(t0)}, ${mname}`;
     if (e < t0 + n * HOUR) g.short = `${mname} stops at ${day(e)} ${zulu(e)}.`;
-    g.ter = [g.cols[0].elev, g.cols[0].elev]; g.noRel = !await Trip.addTurb(g.cols, [p]); await addReports(g, [p]);
+    g.ter = [g.cols[0].elev, g.cols[0].elev]; g.noRel = !await Trip.addTurb(g.cols, [p]); later = addReports(g, [p]);
   } else {
     const A = parseAlt($('alt').value), tas = +$('tas').value;
     if (!A || A.ft > 51000) throw Error('Give an altitude such as 5500 or FL095.');
@@ -401,7 +413,7 @@ async function build() {
     for (const v of $('via').value.split(/[\s,]+/).filter(Boolean)) { const a = findAp(v); if (!a) throw Error(`I don't know the airport "${v}".`); w.push({ ...a, name: a.c }); }
     w.push(await resolve('to')); g.south = w[0].lat < 0;
     const path = makePath(w); if (path.total < 3) throw Error('Departure and destination are the same place. Use the Here tab.');
-    say('Getting the forecast and terrain…');
+    say('Getting the forecast and terrain…'); wxEarly(w);
     const dep = Math.max(+$('dep').value, Math.floor(Date.now() / HOUR) * HOUR), { cols, ter, t, hw, D } = await along3(path, dep, A, tas, model, mname, top); g.cols = cols;
     g.ter = ter || g.cols.map(c => c.elev); if (!ter) g.short = 'Terrain tiles did not load: the ground shown is the coarse model ground, without peaks.';
     g.A = A; g.total = path.total; g.t0 = dep; g.t1 = t; g.tail = hw;
@@ -409,7 +421,7 @@ async function build() {
     g.title = w.map(p => p.here ? 'My location' : p.c).join(' → ');
     g.tbTop = airTop(A); await addAir(g, { D }, A, tas);
     g.sub = `${day(dep)}, off ${zulu(dep)}, arriving ${zulu(toMin(t))}. ${Math.round(path.total)} nm, ${A.txt}, ${tas} kt. ${mname}`;
-    await addReports(g, w);
+    later = addReports(g, w);
     if (w.length === 2 && !w[0].here) g.ogi = `https://www.ogimet.com/display_gramet.php?lang=en&hini=${Math.max(0, Math.round((dep - Date.now()) / HOUR))}&tref=${Math.floor(Date.now() / 1000)}&hfin=${Math.max(1, Math.round((t - Date.now()) / HOUR))}&fl=${Math.max(100, Math.round(top / 100))}&hl=3000&aero=yes&wmo=${w[0].c}_${w[1].c}&submit=submit`;
   }
   return g;
@@ -642,7 +654,9 @@ $('f').addEventListener('submit', async e => {
   store.set('form', { mode, ...Object.fromEntries(FIELDS.map(i => [i, $(i).value])) });
   try {
     const A = m === 'route' && $('source').value !== 'ogimet' && parseAlt($('alt').value); if (A && A.ft > +$('top').value * .95) $('top').value = [18000, 30000, 45000].find(v => v * .95 >= A.ft) || 45000;
-    const g = await build(); if (m === 'route' && was !== cleared) return say('Trip cleared.'); store.set('last3.' + m, g); if (m === mode) { G = g; say(''); show(); $('ttl').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }
+    later = null; const g = await build(), rep = later, gone = () => m === 'route' && was !== cleared; if (gone()) return say('Trip cleared.'); store.set('last3.' + m, g);
+    const add = 'Adding METAR and TAF…'; rep?.then(() => { if ($('msg').textContent === add) say(''); if (gone()) return; if (store.get('last3.' + m)?.made === g.made) store.set('last3.' + m, g); if (G === g) { draw(); drawOgi(); reports(); } });
+    if (m === mode) { G = g; say(rep && !g.rep ? add : ''); show(); $('ttl').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }
   } catch (x) { console.error(x); say(x.message, true); } finally { $('go').disabled = false; }
 });
 document.querySelectorAll('[data-for]').forEach(b => { b.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>'; b.onclick = () => { $(b.dataset.for).value = 'My location'; }; });
@@ -660,4 +674,8 @@ if (!sv.top) $('top').value = 18000; if (!$('maxalt').value) $('maxalt').value =
 fillDep(); addEventListener('DOMContentLoaded', () => { setMode(sv.mode || 'here'); setTab(store.get('tab') || mode); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fillDep(); });
 const redraw = () => requestAnimationFrame(() => { draw(); drawOgi(); Trip.draw(); }); addEventListener('resize', redraw); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', redraw);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator) {      // opens from the saved copy; a new version is fetched behind and shown at once if you have not touched anything yet
+  let had = !!navigator.serviceWorker.controller, used = false; for (const k of ['pointerdown', 'keydown']) addEventListener(k, () => used = true, { once: true, capture: true });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !used && !window.Log?.on) location.reload(); had = true; });
+  navigator.serviceWorker.register('sw.js').catch(() => { });
+}

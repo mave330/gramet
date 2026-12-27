@@ -10,7 +10,7 @@ Charts are kept 30 minutes and requests to Ogimet are spaced out and capped, to 
 """
 import chart as ofm
 import day, live
-import gzip, http.cookiejar, json, os, re, threading, time, urllib.parse, urllib.request, zlib
+import concurrent.futures, gzip, http.cookiejar, json, os, re, threading, time, urllib.parse, urllib.request, zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,24 +51,35 @@ def chart(icao, fl, t0, h):
         return png
 
 
-wxcache, wxlock = {}, threading.Lock()
+wxcache, wxlock, wxpool = {}, threading.Lock(), concurrent.futures.ThreadPoolExecutor(8)      # never more than 8 questions at once
+WX = dict((('metar', ('icaoId', 'obsTime', 'lat', 'lon', 'elev', 'rawOb', 'clouds', 'visib', 'wxString')),
+          ('taf', ('icaoId', 'validTimeFrom', 'validTimeTo', 'lat', 'lon', 'elev', 'rawTAF', 'fcsts'))))
+
+
+def ask(kind, ids):
+    q = urllib.request.Request(f'https://aviationweather.gov/api/data/{kind}?format=json&ids={ids}', headers={'User-Agent': 'gramet'})
+    raw = urllib.request.urlopen(q, timeout=20).read(5_000_000)
+    return [{k: x.get(k) for k in WX[kind]} for x in (json.loads(raw) if raw.strip() else [])]
+
+
+def first(tries):
+    for f in concurrent.futures.as_completed(tries):
+        if not f.exception(): return f.result()
+    raise tries[0].exception()
 
 
 def reports(ids):
+    now = time.time()
     with wxlock:
-        now = time.time()
         for k in [k for k, v in wxcache.items() if now - v[0] > 300]: del wxcache[k]
         if ids in wxcache: return wxcache[ids][1]
-        out = {}
-        for kind, keep in (('metar', ('icaoId', 'obsTime', 'lat', 'lon', 'elev', 'rawOb', 'clouds', 'visib', 'wxString')),
-                           ('taf', ('icaoId', 'validTimeFrom', 'validTimeTo', 'lat', 'lon', 'elev', 'rawTAF', 'fcsts'))):
-            q = urllib.request.Request(f'https://aviationweather.gov/api/data/{kind}?format=json&ids={ids}', headers={'User-Agent': 'gramet'})
-            try:
-                raw = urllib.request.urlopen(q, timeout=20).read(5_000_000)
-                out[kind] = [{k: x.get(k) for k in keep} for x in (json.loads(raw) if raw.strip() else [])]
-            except (OSError, ValueError): raise Refused(502, 'noreports')
-        body = json.dumps(out).encode(); wxcache[ids] = (now, body)
-        return body
+    asked = {k: [wxpool.submit(ask, k, ids)] for k in WX}; concurrent.futures.wait([f[0] for f in asked.values()], 1)
+    for k, f in asked.items():      # one answer in four hangs for seconds: ask that one again and keep the first to come
+        if not f[0].done(): f.append(wxpool.submit(ask, k, ids))
+    try: body = json.dumps({k: first(f) for k, f in asked.items()}).encode()
+    except (OSError, ValueError): raise Refused(502, 'noreports')
+    with wxlock: wxcache[ids] = (now, body)
+    return body
 
 
 packed = {}
@@ -164,5 +175,6 @@ class App(SimpleHTTPRequestHandler):
 if __name__ == '__main__':
     threading.Thread(target=sky.keep_fresh, daemon=True).start()
     threading.Thread(target=day.run, daemon=True).start()
+    threading.Thread(target=lambda: [pack(n) for n in sorted(PUBLIC) if re.search(r'\.(m?js|css|html|txt)$', n)], daemon=True).start()      # ready before the first visitor
     ThreadingHTTPServer.request_queue_size = 128      # the usual 5 drops files when a phone opens many connections at once
     ThreadingHTTPServer(('', int(os.environ.get('PORT', 8080))), App).serve_forever()

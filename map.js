@@ -243,12 +243,15 @@ const Map_ = (() => {
     out.textContent = !navigator.serviceWorker?.controller ? 'This browser did not keep the map. Reload the app and try again.' : bad ? `${bad} pieces did not load. Try again with a better signal.` : 'Saved. This area now opens without signal.';
   }
 
+  let libGot; const lib = () => libGot ??= new Promise((k, x) => {
+    const css = el('link'); css.rel = 'stylesheet'; css.href = 'maplibre-gl.css'; document.head.append(css);
+    const s = el('script'); s.src = 'maplibre-gl.js'; s.onload = k; s.onerror = () => { libGot = null; x(Error('The map could not be loaded. Try again with signal.')); }; document.head.append(s);
+  });
+  addEventListener('load', () => setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { lib().catch(() => { }); setTimeout(() => chartData().catch(() => { }), 700); }), 1500));      // ready before you tap Map
   async function init() {
     note('Loading the chart…');
-    const css = el('link'); css.rel = 'stylesheet'; css.href = 'maplibre-gl.css'; document.head.append(css);
-    const lib = new Promise((k, x) => { const s = el('script'); s.src = 'maplibre-gl.js'; s.onload = k; s.onerror = () => x(Error('The map could not be loaded. Try again with signal.')); document.head.append(s); });
-    const data = fetch('chart.json').then(r => { if (!r.ok) throw Error('The chart could not be loaded.'); return r.json(); }); const base = fetch('https://tiles.openfreemap.org/planet').then(r => r.json()).then(j => osmTiles = j.tiles[0]).catch(() => { });
-    [, chart] = await Promise.all([lib, data, base]); boxes();
+    const base = fetch('https://tiles.openfreemap.org/planet').then(r => r.json()).then(j => osmTiles = j.tiles[0]).catch(() => { });
+    [, chart] = await Promise.all([lib(), chartData(), base]); boxes();
     // base map pieces are fetched by the page, not by the map's worker, so that saved ones are found without signal
     maplibregl.addProtocol('keep', async (q, stop) => { const r = await fetch(q.url.replace('keep:', 'https:'), { signal: stop.signal }); if (!r.ok) throw Error('tile ' + r.status); return { data: await r.arrayBuffer() }; });
     const v = store.get('mapview'); map = new maplibregl.Map({ container: 'mapc', style: style(), attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 16, minZoom: 4, ...(v ? { center: v.c, zoom: v.z } : { bounds: [[-5.2, 42.2], [8.3, 51.2]] }) });
