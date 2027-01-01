@@ -93,14 +93,18 @@ def pack(name):  # text files compressed once and kept
 
 class Chart:
     def __init__(self):
+        self.round = pack('circuits.json'); self.checked = json.loads(gzip.decompress(self.round))['cycle']
         path = os.path.join(HERE, 'chart.json'); self.body = pack('chart.json'); self.code = re.search(r'"cycle":"(\d+)"', open(path, encoding='utf8').read(200))[1]
 
     def keep_fresh(self):
         while True:
             try:
                 if ofm.cycle()[0] != self.code:
-                    c = ofm.latest(); self.body = gzip.compress(json.dumps(c, separators=(',', ':'), ensure_ascii=False).encode(), 6); self.code = c['cycle']
+                    c = ofm.latest(json.loads(gzip.decompress(self.body))); self.body = gzip.compress(json.dumps(c, separators=(',', ':'), ensure_ascii=False).encode(), 6); self.code = c['cycle']
             except Exception as e: print('chart update failed, keeping cycle', self.code, repr(e), flush=True)
+            try:
+                if ofm.cycle()[0] != self.checked: self.round = live.circuits(self.round); self.checked = ofm.cycle()[0]
+            except Exception as e: print('circuits not checked', repr(e), flush=True)
             time.sleep(6 * 3600)
 
 
@@ -124,6 +128,7 @@ class App(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
+        if u.path == '/circuits.json': return self.text('application/json', sky.round)
         if u.path == '/chart.json': return self.text('application/json', sky.body)
         m = re.fullmatch(r'/(notam|vac)(?:/(LF[A-Z]{2}))?\.(json|pdf)', u.path)
         if m or u.path == '/traffic':

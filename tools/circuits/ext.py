@@ -1,0 +1,137 @@
+import re,math,json,glob,collections,pickle,sys
+from multiprocessing import Pool
+import circ,geo
+from circ import AD,RWY,kind,near,dlen,ll,xy
+def inside(b,p,m=0): return b[0]-m<=p[0]<=b[2]+m and b[1]-m<=p[1]<=b[3]+m
+def flat(items):
+    L=[];cur=None
+    for it in items:
+        if it[0]=='l': Q=[it[1],it[2]]
+        elif it[0]=='c': a,b,c,e=it[1:]; n=max(3,min(10,int(math.dist(a,e)/4)+3)); Q=[tuple((1-t)**3*a[k]+3*(1-t)**2*t*b[k]+3*(1-t)*t*t*c[k]+t**3*e[k] for k in (0,1)) for t in [i/n for i in range(n+1)]]
+        else: continue
+        if cur and math.dist(cur[-1],Q[0])<.3: cur+=Q[1:]
+        else: cur=list(Q); L.append(cur)
+    return L
+def strips(c): return [r for r in RWY if math.hypot((r[0][0]+r[1][0])/2-c[0],((r[0][1]+r[1][1])/2-c[1])*1.4)<.03]
+def drawn(g,D,R):  # how many real runways are drawn where this position says they are; worst offset in metres
+    m=1852/g['S']; ok=0;w=[]
+    for r in R:
+        p,q=xy(g,r[0]),xy(g,r[1]); l=math.dist(p,q)
+        if l<10: continue
+        u=((q[0]-p[0])/l,(q[1]-p[1])/l); best=None
+        for x in D:
+            b=x['rect']
+            if math.dist((b[0],b[1]),(b[2],b[3]))<l*.7 or not (b[0]-6<(p[0]+q[0])/2<b[2]+6 and b[1]-6<(p[1]+q[1])/2<b[3]+6) or math.dist((b[0],b[1]),(b[2],b[3]))>l*1.6+12: continue
+            Z=[z for it in x['items'] for z in (it[1:] if it[0] in 'lc' else it[1] if it[0]=='qu' else [(it[1][0],it[1][1]),(it[1][2],it[1][3])] if it[0]=='re' else [])]
+            if len(Z)<2: continue
+            t=[(z[0]-p[0])*u[0]+(z[1]-p[1])*u[1] for z in Z]; o=[-(z[0]-p[0])*u[1]+(z[1]-p[1])*u[0] for z in Z]
+            if max(o)-min(o)>max(9,l*.16) or not .72<(max(t)-min(t))/l<1.35: continue
+            e=math.hypot((max(o)+min(o))/2,max(0,abs((max(t)+min(t))/2-l/2)-abs((max(t)-min(t))-l)/2)); best=e if best is None else min(best,e)
+        if best is not None and best<max(4,l*.06): ok+=1; w.append(best*m)
+    return ok,(max(w) if w else None)
+def byrunway(a,D,R,c):  # lays the drawn runway on the real one; the minute marks of the frame must then fall on round minutes
+    V,Hh,_,_=geo.labels([],D,c); k=circ.ratio(c[1]); best=None
+    for b in geo.frames(D)[:3]:
+        x0,y0,x1,y1=b; h=sorted({v for v,x in Hh if near(x,x0,7)}|{v for v,x in Hh if near(x,x1,7)}); v=sorted({u for u,y in V if near(y,y0,9)})
+        if len(h)<3 or len(v)<3: continue
+        ph=collections.Counter(round(q-p,1) for p,q in zip(h,h[1:]) if q-p>8).most_common(1); pv=collections.Counter(round(q-p,1) for p,q in zip(v,v[1:]) if q-p>8).most_common(1)
+        if not ph or not pv: continue
+        ph,pv=ph[0][0],pv[0][0]
+        for u in (1,.5,.25,1/6,2):
+            for w in (1,.5,.25,1/6,2):
+                S=ph/u
+                if not 34<S<900 or abs(pv/w/k/S-1)>.02: continue
+                for r in R:
+                    L=math.hypot((r[1][0]-r[0][0])*60*k,(r[1][1]-r[0][1])*60)*S; th=math.atan2(-(r[1][1]-r[0][1]),(r[1][0]-r[0][0])*k)
+                    if L<14: continue
+                    for x in D:
+                        q=x['rect']; d=math.dist(q[:2],q[2:])
+                        if not .7*L<d<1.35*L or not inside(b,((q[0]+q[2])/2,(q[1]+q[3])/2)): continue
+                        Z=[z for it in x['items'] for z in (it[1:] if it[0] in 'lc' else it[1] if it[0]=='qu' else [(it[1][0],it[1][1]),(it[1][2],it[1][3])] if it[0]=='re' else [])]
+                        if len(Z)<2: continue
+                        tt=[z[0]*math.cos(th)+z[1]*math.sin(th) for z in Z]; oo=[-z[0]*math.sin(th)+z[1]*math.cos(th) for z in Z]
+                        if max(oo)-min(oo)>max(6,L*.12) or abs((max(tt)-min(tt))/L-1)>.1: continue
+                        mt,mo=(max(tt)+min(tt))/2,(max(oo)+min(oo))/2; X0,Y0=mt*math.cos(th)-mo*math.sin(th),mt*math.sin(th)+mo*math.cos(th)
+                        g=dict(S=S,k=k,c=(c[0]*60,c[1]*60),X=X0-((r[0][0]+r[1][0])*30-c[0]*60)*S*k,Y=Y0+((r[0][1]+r[1][1])*30-c[1]*60)*S)
+                        f=lambda vals,un,pt:sorted(abs(z/un-round(z/un))*un*pt for z in vals)[int(len(vals)*.7)]
+                        eh=f([ll(g,(0,y))[1]*60 for y in h],u,S); ev=f([ll(g,(x_,0))[0]*60 for x_ in v],w,S*k); e=max(eh,ev)
+                        if e<2.2 and (best is None or e<best['e']): best=dict(g,e=e,box=b,ph=ph,pv=pv,n=None)
+    if best:      # snap to the marks: they are more exact than the runway drawing
+        g=best; b=g['box']; h=[y for y,x in Hh if near(x,b[0],7)]; 
+        if not (min(g['ph'],g['pv'])>14): return None
+        g['al2']=drawn(g,D,R); g['rw']=True
+    return best
+def arrows(D,k,box):
+    A=[]
+    for x in D:
+        if x['type']!='f' or not x['fill'] or kind(x['fill'])!=k: continue
+        b=x['rect']; s=max(b[2]-b[0],b[3]-b[1])
+        if 5<s<12 and [i[0] for i in x['items']]==['l']*4 and inside(box,(b[0],b[1])):
+            V=[i[1] for i in x['items']]; dd=[math.dist(v,w) for v in V for w in V if v!=w]
+            if not dd or not 2.8<max(dd)/min(dd)<3.6: continue
+            cx,cy=sum(v[0] for v in V)/4,sum(v[1] for v in V)/4; tip=max(V,key=lambda v:sum(math.dist(v,w) for w in V)); h=math.dist(tip,(cx,cy)) or 1; A.append(((b[0]+b[2])/2,(b[1]+b[3])/2,s,(tip[0]-cx)/h,(tip[1]-cy)/h))
+    return A
+def heights(T,box,elev):
+    N=[];seen=set()
+    for t in T:
+        if not inside(box,t['p']) or not kind(t['c']): continue
+        key=(t['t'],round(t['p'][0]),round(t['p'][1]))
+        if key in seen: continue
+        seen.add(key); N.append(t)
+    O=[];used=set()
+    for t in N:
+        m=re.fullmatch(r'(\d{3,5})(?: ?\((\d{3,4})\))?',re.sub(r'\s+',' ',t['t']))
+        if not m: continue
+        if m[2]: O.append((int(m[1]),int(m[2]),t['p'],kind(t['c']),t['d'])); continue
+        q=[u for u in N if re.fullmatch(r'\( ?\d{3,4} ?\)?',u['t']) and kind(u['c'])==kind(t['c']) and u['d'][0]*t['d'][0]+u['d'][1]*t['d'][1]>.9 and math.dist(u['p'],t['p'])<30 and id(u) not in used]
+        q=[u for u in q if abs(int(m[1])-int(re.sub(r'\D','',u['t']))-elev)<=160]
+        if q: u=min(q,key=lambda u:math.dist(u['p'],t['p'])); used.add(id(u)); O.append((int(m[1]),int(re.sub(r'\D','',u['t'])),((t['p'][0]+u['p'][0])/2,(t['p'][1]+u['p'][1])/2),kind(t['c']),t['d']))
+    lone=[t['t'] for t in N if re.fullmatch(r'\(\d{3,4}\)',t['t']) and id(t) not in used]
+    return O,lone
+def one(a):
+    c=AD[a]['geometry']['coordinates']; el=AD[a]['properties']['e'] or 0; R=strips(c); out=[]
+    for i,(H,D,T) in enumerate(pickle.load(open(f'pk/{a}.pkl','rb'))):
+        if not geo.nst(D): continue
+        js,g,la,lo=geo.place(a,i,H,D,T); C=[q for q in (js,g) if q]
+        if not C:
+            z=byrunway(a,D,R,c)
+            if z: C=[z]
+        if not C: out.append(dict(a=a,p=i,why='no position')); continue
+        for q in C: q['dr']=drawn(q,D,R)
+        agree=js and g and max(math.dist(xy(js,q),xy(g,q)) for q in (c,(c[0]+.01,c[1]+.01)))<=3
+        q=max(C,key=lambda q:(q['dr'][0],-(q['dr'][1] or 0),q is g)); b=q['box']
+        if q['S']<34: out.append(dict(a=a,p=i,why='area',S=q['S'])); continue
+        L=[]
+        for x in D:
+            if x['type']=='f' or not x['color'] or not x['width'] or not 1.37<x['width']<1.46: continue
+            k=kind(x['color'])
+            if not k: continue
+            nn=re.findall(r'[\d.]+',x['dashes'].split(']')[0]); d=0 if not nn else 1 if len(nn)==2 else 2
+            for l in flat(x['items']):
+                if dlen(l)>7 and sum(inside(b,z,1) for z in l)>len(l)*.6: L.append([k,d,l])
+        L=[v for n,v in enumerate(L) if not any(w[0]==v[0] and len(w[2])==len(v[2]) and math.dist(w[2][0],v[2][0])<.4 and math.dist(w[2][-1],v[2][-1])<.4 for w in L[:n])]
+        AR={k:arrows(D,k,b) for k in 'AHU'}; hh,lone=heights(T,b,el)
+        P=[]
+        for k,d,l in L:
+            e=[0,0]
+            for n,(z,y) in enumerate(((l[0],l[1]),(l[-1],l[-2]))): h=math.dist(z,y) or 1; e[n]=int(any(math.dist(z,(x,w))<s*.75+1 and (z[0]-y[0])/h*ux+(z[1]-y[1])/h*uy>.85 for x,w,s,ux,uy in AR[k]))
+            P.append(dict(k=k,sd=d,l=l,e=e))
+        # arrows along the runway line
+        al=[]
+        for z in P:
+            for n in (0,1):
+                if z['e'][n]:
+                    A,B=(z['l'][1],z['l'][0]) if n==0 else (z['l'][-2],z['l'][-1]); h=math.atan2(B[1]-A[1],B[0]-A[0])
+                    for r in R:
+                        p,s=xy(q,r[0]),xy(q,r[1]); t=math.atan2(s[1]-p[1],s[0]-p[0]); df=abs((h-t+math.pi/2)%math.pi-math.pi/2)
+                        if df<.14 and math.dist(p,s)>5: al.append((abs((B[0]-p[0])*math.sin(t)-(B[1]-p[1])*math.cos(t))*1852/q['S']))
+        out.append(dict(rw=q.get('rw'),e=q.get('e'),a=a,p=i,S=round(q['S'],1),agree=bool(agree),both=bool(js and g),n=q.get('n'),dr=q['dr'],nr=len(R),paths=P,hh=hh,lone=lone,el=el,al=sorted(al)[:3],g=q))
+    return out
+if __name__=='__main__':
+    L=[a for a in sorted(f[3:7] for f in glob.glob('pk/*.pkl')) if a in AD]; R=[q for r in Pool(8).map(one,L,3) for q in r]; pickle.dump(R,open('ext.pkl','wb'))
+    print(len(L),collections.Counter(q.get('why','ok') for q in R)); G=[q for q in R if 'why' not in q]; print('fields ok',len({q['a'] for q in G}),'runway drawn in place',sum(q['dr'][0]>0 for q in G),'agree',sum(q['agree'] for q in G))
+    print('S',sorted(round(q['S']) for q in G)[::20],'area S',sorted(round(q['S']) for q in R if q.get('why')=='area')[-8:])
+    print('paths',sum(len(q['paths']) for q in G),'with arrow',sum(any(z['e']) for q in G for z in q['paths']),'heights',sum(len(q['hh']) for q in G),'fields w/o height',sum(not q['hh'] for q in G),'lone',sum(len(q['lone']) for q in G))
+    print('alt-hgt-elev',collections.Counter(round((h[0]-h[1]-q['el'])/50)*50 for q in G for h in q['hh']))
+    print('by runway',[(q['a'],q['p'],round(q['S']),round(q['e'],1),q['dr'][0],q['nr'],[round(v) for v in q['al']],len(q['hh'])) for q in G if q['rw']])
+    0 and print('neither',[(q['a'],q['p'],q['both'],q['n'],q['nr'],[round(v) for v in q['al']]) for q in G if not q['dr'][0]])

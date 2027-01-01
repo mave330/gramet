@@ -6,7 +6,7 @@ traffic(la,lo) aircraft around a point: Open Glider Network (gliders, FLARM, Saf
 plates()       airfields that have a VFR plate;  plate(ad) the SIA's own PDF, unchanged
 """
 import http.client, chart as ofm
-import concurrent.futures, datetime, gzip, http.cookiejar, json, re, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import concurrent.futures, datetime, gzip, http.cookiejar, json, re, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 
 SOFIA, SIA = 'https://sofia-briefing.aviation-civile.gouv.fr/sofia', 'https://www.sia.aviation-civile.gouv.fr/media/dvd'
 FIRS = ['LFBB', 'LFEE', 'LFFF', 'LFMM', 'LFRR']
@@ -159,5 +159,19 @@ def _plate(code, ad):
 notams, notams_at = Kept(_notams, 1200, 6 * 3600), Kept(_notams_at, 1200, 6 * 3600)
 traffic = Kept(_traffic, 5, 20, 30)
 _list, _pdf = Kept(_plates, 86400, 30 * 86400, 2), Kept(_plate, 7 * 86400, 30 * 86400, 14)
+def circuits(body):  # a new cycle: keeps only the circuits whose plate is still the very same file (about 80 MB to read, once per cycle)
+    c = json.loads(gzip.decompress(body))
+    def same(a):
+        for n in (1, 2, 3):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(f'{book()}/PDF_AIPparSSection/VAC/AD/AD-2.{a}.pdf', headers=UA), timeout=40) as r: return zlib.crc32(r.read(12_000_000)) == c['f'][a]['s']
+            except urllib.error.HTTPError as e:
+                if e.code == 404: return False
+            except (OSError, http.client.HTTPException): pass
+            time.sleep(3 * n)
+        raise Down('circuit plates')
+    with concurrent.futures.ThreadPoolExecutor(3) as p: keep = dict(zip(c['f'], p.map(same, c['f'])))
+    print('circuits: plates unchanged', sum(keep.values()), 'of', len(keep), flush=True); c['f'] = {a: v for a, v in c['f'].items() if keep[a]}
+    return gzip.compress(json.dumps(c, separators=(',', ':')).encode(), 6)
 def plates(): return _list(ofm.cycle()[0])
 def plate(ad): return _pdf(ofm.cycle()[0], ad)

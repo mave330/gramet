@@ -1,0 +1,5 @@
+import fs from 'fs'; const {getDocument,OPS}=await import('file://'+process.cwd()+'/pdfjs/package/legacy/build/pdf.mjs');
+const G=new URL('../../',import.meta.url).pathname.replace(/%20/g,' '); const m={exports:{}}; new Function('module',fs.readFileSync(G+'plate.js','utf8'))(m); const Plate=m.exports;
+const CH=JSON.parse(fs.readFileSync(G+'chart.json'));const RWY=CH.rwy.features.map(f=>f.geometry.coordinates);const near=c=>RWY.filter(r=>Math.hypot((r[0][0]+r[1][0])/2-c[0],((r[0][1]+r[1][1])/2-c[1])*1.4)<.03);const ad={};for(const f of CH.ad.features)ad[f.properties.c]=f;
+const out={};for(const a of process.argv.slice(3)){const f=ad[a];if(!f){out[a]={no:1};continue}const c=f.geometry.coordinates;const d=await getDocument({data:new Uint8Array(fs.readFileSync('vac/'+a+'.pdf')),verbosity:0}).promise;const q=[];for(let p=1;p<=Math.min(6,d.numPages);p++){try{const r=Plate.fit(await (await d.getPage(p)).getOperatorList(),OPS,{lat:c[1],lon:c[0],rwy:near(c)});if(r)q.push({p:p-1,unit:r.unit,corners:r.corners,box:r.box,strip:r.strip})}catch(e){}}out[a]={c,elev:f.properties,rwy:near(c),fit:q};await d.destroy()}
+fs.writeFileSync(process.argv[2],JSON.stringify(out));

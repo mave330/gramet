@@ -3,9 +3,10 @@
 
 python3 chart.py            downloads the current 28-day cycle and writes chart.json
 python3 chart.py file.zip   uses a file you already have
-Data: open flightmaps association, free to use when it is named as the source.
+Data: open flightmaps association, free to use when it is named as the source. Obstacles and the frequency of each flight
+information sector come from the French AIP (SIA), which open flightmaps leaves out.
 """
-import datetime, io, json, math, os, re, sys, urllib.request, zipfile
+import datetime, html, io, json, math, os, re, sys, unicodedata, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 
 URL = 'https://snapshots.openflightmaps.org/live/{0}/ofmx/lf/latest/ofmx_lf.zip'
@@ -139,13 +140,75 @@ def build(data, code, start):
     return {'cycle': code, 'start': str(start), 'end': str(start + datetime.timedelta(days=28)), 'asp': fc(out), 'act': fc(sites), 'ad': fc(fields), 'rwy': fc(strips), 'pts': fc(pts), 'nav': fc(nav)}
 
 
-def latest():
+AIP = 'https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_{0}/FRANCE/'
+
+
+def fetch(url, most=40_000_000):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'gramet'}), timeout=90) as r: return r.read(most)
+
+
+def plain(s): return unicodedata.normalize('NFD', s).encode('ascii', 'ignore').decode().upper()
+
+
+def same_name(s): return re.sub(r'[^A-Z0-9.]+', ' ', re.sub(r'\bPARTIE\b|^SIV\b', ' ', plain(s))).strip()
+
+
+def sectors(page):  # AIP ENR 2.2 -> {'LILLE 3': [(top in ft, 'LILLE INFO 129.360', remark)]}, one per layer
+    cell = lambda c: re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', c))).strip(); out, name = {}, None
+    for r in re.finditer(r'<tr\b[^>]*>(.*?)</tr>', page, re.S):
+        c = [cell(x) for x in re.findall(r'<t[dh]\b[^>]*>(.*?)</t[dh]>', r[1], re.S)]
+        if c and c[0].startswith('SIV '): name = same_name(c[0]); continue
+        if not name or len(c) < 3: continue
+        top = re.match(r'(FL )?(\d+)', c[1]); top = top and int(top[2]) * (100 if top[1] else 1)
+        F = []
+        for who, kind, fs in re.findall(r"([A-Z][A-Z' -]*?) (INFO|APPRO)(?:RMATION|CHE|ACH)?((?:(?:(?!INFO|APPRO)\D){0,40}?1[123]\d\.\d{1,3})+)", plain(c[2])):
+            w = re.sub(r'^(APP|ACC|FIC|TWR) ', '', who.strip()).split(); h = len(w) // 2; own = re.sub(r' [\d.].*', '', name).split()
+            k = next((own[:n] for n in range(len(own), 0, -1) if w[-n:] == own[:n]), None)      # "MELUN SEINE" for the sector SEINE 3 is SEINE
+            if k: w = k
+            elif h and len(w) % 2 == 0 and w[:h] == w[h:]: w = w[h:]
+            F += [f"{' '.join(w)} {'INFO' if kind == 'INFO' else 'APP'} {float(f):.3f}" for f in re.findall(r'1[123]\d\.\d+', fs)]
+        if F: out.setdefault(name, []).append((top, ', '.join(dict.fromkeys(F)), c[3] if len(c) > 3 else ''))
+    return out
+
+
+def obstacles(data):  # the SIA's workbook -> flat list: lon, lat, top ft above sea level, ft above ground, 1 = wind turbine + 2 = lit at night
+    z = zipfile.ZipFile(io.BytesIO(data)); ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    if sum(i.file_size for i in z.infolist()) > 90e6: raise ValueError('unexpectedly large')
+    words = [''.join(t.text or '' for t in s.iter(ns + 't')) for s in ET.fromstring(z.read('xl/sharedStrings.xml')).iter(ns + 'si')]
+    big = max((i for i in z.infolist() if i.filename.startswith('xl/worksheets/')), key=lambda i: i.file_size).filename; col, out = None, []
+    for _, e in ET.iterparse(z.open(big)):
+        if e.tag != ns + 'row': continue
+        r = {re.match('[A-Z]+', c.get('r'))[0]: (words[int(c.findtext(ns + 'v'))] if c.get('t') == 's' else c.findtext(ns + 'v')) for c in e if c.findtext(ns + 'v')}; e.clear()
+        if col is None: col = {v: k for k, v in r.items()}; continue
+        v = lambda k: r.get(col[k], '')
+        try: out += [round(float(v('LONGITUDE DECIMALE')), 4), round(float(v('LATITUDE DECIMALE')), 4), round(float(v('ALTITUDE AU SOMMET'))), round(float(v('HAUTEUR HORS SOL'))), (v('TYPE') == 'Eolienne') + 2 * ('nuit' in v('BALISAGE'))]
+        except ValueError: continue
+    if len(out) < 8000 * 5: raise ValueError(f'only {len(out) // 5} obstacles')
+    return out
+
+
+def from_aip(c, old=None):  # adds both; keeps the previous ones when the SIA does not answer
+    d = datetime.date.fromisoformat(c['start']); root = AIP.format(d.strftime('%d_%b_%Y').upper())
+    try: c['obs'] = obstacles(fetch(f'{root}ObstaclesDataZone1MFRANCE_{d:%Y%m%d}.xlsx')); c['obsd'] = str(d)
+    except Exception as e: print('obstacles not read:', repr(e), file=sys.stderr, flush=True); c['obs'], c['obsd'] = (old or {}).get('obs', []), (old or {}).get('obsd', '')
+    try:
+        S = sectors(fetch(f'{root}AIRAC-{d}/html/eAIP/FR-ENR-2.2-fr-FR.html').decode('utf8'))
+        if len(S) < 60: raise ValueError(f'only {len(S)} sectors')
+        c['siv'] = S
+    except Exception as e: print('sector frequencies not read:', repr(e), file=sys.stderr, flush=True); c['siv'] = (old or {}).get('siv', {})
+    for f in c['asp']['features']:
+        p = f['properties']; s = p['t'] == 'SIV' and c['siv'].get(same_name(p['n'])); s = s and (s[0] if len(s) == 1 else next((x for x in s if x[0] == p['uf']), None))
+        if s: p['f'] = s[1]; p['r'] = '\n'.join(x for x in (s[2], p.get('r', '')) if x)[:600]
+    return c
+
+
+def latest(old=None):
     code, start = cycle()
-    with urllib.request.urlopen(urllib.request.Request(URL.format(code), headers={'User-Agent': 'gramet'}), timeout=90) as r: data = r.read(40_000_000)
-    return build(data, code, start)
+    return from_aip(build(fetch(URL.format(code)), code, start), old)
 
 
 if __name__ == '__main__':
-    c = build(open(sys.argv[1], 'rb').read(), *cycle()) if len(sys.argv) > 1 else latest()
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chart.json'), 'w') as f: json.dump(c, f, separators=(',', ':'), ensure_ascii=False)
-    print(c['cycle'], c['start'], {k: len(v['features']) for k, v in c.items() if isinstance(v, dict)})
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chart.json'); old = json.load(open(path, encoding='utf8')) if os.path.exists(path) else None
+    c = from_aip(build(open(sys.argv[1], 'rb').read(), *cycle()), old) if len(sys.argv) > 1 else latest(old)
+    with open(path, 'w') as f: json.dump(c, f, separators=(',', ':'), ensure_ascii=False)
+    print(c['cycle'], c['start'], {k: len(v['features']) for k, v in c.items() if k not in ('obs', 'siv') and isinstance(v, dict)}, len(c['obs']) // 5, 'obstacles', len(c['siv']), 'sectors')
