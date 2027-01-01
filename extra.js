@@ -53,8 +53,8 @@ const Extra = window.Extra = (() => {
     await pg.render({ intent: 'print', canvasContext: c.getContext('2d', { alpha: false }), viewport: pg.getViewport({ scale: s, offsetX: -box[0] * s, offsetY: -(H - box[3]) * s }) }).promise; return c;
   }
   async function place(c) {
-    const o = await doc(c); if (o.fits) return o.fits; const p = field(c), a = { ...p, rwy: strips(p) }, F = [];
-    for (let i = 1; i <= Math.min(4, o.d.numPages); i++) { const pg = await o.d.getPage(i), r = Plate.fit(await pg.getOperatorList(), o.p.OPS, a); if (r && !F.some(f => f.unit > 2 === r.unit > 2)) F.push({ ...r, pg }); }
+    const o = await doc(c); if (o.fits) return o.fits; const p = field(c), a = { ...p, rwy: strips(p) }, F = [], off = (await traced().catch(() => null))?.f[c]?.o || {};      // off: plates whose own degree marks are wrong
+    for (let i = 1; i <= Math.min(4, o.d.numPages); i++) { const s = off[i - 1]; if (s === null) continue; const pg = await o.d.getPage(i), r = Plate.fit(await pg.getOperatorList(), o.p.OPS, a); if (r && s) r.corners = r.corners.map(p => [p[0] + s[0], p[1] + s[1]]); if (r && !F.some(f => f.unit > 2 === r.unit > 2)) F.push({ ...r, pg }); }
     return o.fits = F;
   }
   function unplate() { for (const k of ['plA', 'plB']) if (map.getLayer(k)) { map.removeLayer(k); map.removeSource(k); } now = null; }
@@ -189,13 +189,14 @@ const Extra = window.Extra = (() => {
   }
 
   // ---------- circuits, traced from the SIA's VFR plates into circuits.json ----------
-  const TYPE = { A: ['Aeroplanes', '#111'], G: ['Gliders', '#111'], M: ['Microlights', '#a34700'], H: ['Helicopters', '#00803c'], S: ['Special use', '#111'], D: ['Departures', '#8a1f9c'] }, LINES = ['x-ci0', 'x-ci', 'x-cid', 'x-cis', 'x-cia', 'x-cih'], CZ = 10.5; let rounds = null, roundsT = 0;
+  const TYPE = { A: ['Aeroplanes', '#111'], G: ['Gliders', '#111'], M: ['Microlights', '#a34700'], H: ['Helicopters', '#00803c'], S: ['Special use', '#111'], D: ['Departures', '#8a1f9c'] }, LINES = ['x-ci0', 'x-ci', 'x-cid', 'x-cis', 'x-cia', 'x-cih'], CZ = 10.5; let rounds = null, roundsT = 0, drawn = false;
+  const traced = async () => rounds ||= await get('circuits.json', 30000);
   async function circuits() {
     if (!map || !shown || !map.getLayer('x-ci')) return; for (const l of LINES) map.setLayoutProperty(l, 'visibility', X.set.circ ? 'visible' : 'none');
-    if (!X.set.circ || rounds || map.getZoom() < CZ - 1 || Date.now() - roundsT < 15000) return; roundsT = Date.now();
-    try { rounds = await get('circuits.json', 30000); } catch (e) { console.warn('circuits', e.message); return; } const L = [], A = [], H = [], n = v => v.toLocaleString('en-US');
+    if (!X.set.circ || drawn || map.getZoom() < CZ - 1 || Date.now() - roundsT < 15000) return; roundsT = Date.now();
+    try { await traced(); } catch (e) { console.warn('circuits', e.message); return; } const L = [], A = [], H = [], n = v => v.toLocaleString('en-US');
     for (const a in rounds.f) { const q = rounds.f[a]; for (const [k, s, e, l] of q.p) { L.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: l }, properties: { k, s } }); for (const [bit, z, y] of [[1, l[0], l[1]], [2, l[l.length - 1], l[l.length - 2]]]) if (e & bit) A.push(point(z, { i: 'ci' + k, b: bearing({ lon: y[0], lat: y[1] }, { lon: z[0], lat: z[1] }) })); } for (const [k, alt, hgt, p] of q.h) H.push(point(p, { k, t: `${n(alt)}\n(${n(hgt)})` })); }
-    for (const [s, F] of [['x-cil', L], ['x-cia', A], ['x-cih', H]]) map.getSource(s).setData({ type: 'FeatureCollection', features: F });
+    for (const [s, F] of [['x-cil', L], ['x-cia', A], ['x-cih', H]]) map.getSource(s).setData({ type: 'FeatureCollection', features: F }); drawn = true;
   }
   function roundText(c) {      // 'Aeroplanes 1,200 ft (1,000 above the field) or 700 ft (500)'
     const q = rounds?.f[c]; if (!q || !q.h.length) return ''; return Object.keys(TYPE).map(k => { const S = new Map(q.h.filter(h => h[0] === k).map(h => [h[1], h[2]])); return S.size ? `${TYPE[k][0].toLowerCase()} ${[...S].sort((a, b) => b[0] - a[0]).map(([a, h]) => `${a.toLocaleString('en-US')} ft (${h.toLocaleString('en-US')})`).join(' or ')}` : ''; }).filter(Boolean).join('; ');

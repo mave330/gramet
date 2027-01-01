@@ -1,7 +1,8 @@
-import re,math,json,glob,collections,pickle,sys
+import os,re,math,json,glob,collections,pickle,sys
 from multiprocessing import Pool
 import circ,geo
 from circ import AD,RWY,kind,near,dlen,ll,xy
+SIA=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'sia.json')))   # position printed on each plate
 def inside(b,p,m=0): return b[0]-m<=p[0]<=b[2]+m and b[1]-m<=p[1]<=b[3]+m
 def flat(items):
     L=[];cur=None
@@ -90,6 +91,65 @@ def heights(T,box,elev):
     return O,lone
 def seg(p,a,b):
     dx,dy=b[0]-a[0],b[1]-a[1]; t=max(0,min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/((dx*dx+dy*dy) or 1))); return math.dist(p,(a[0]+t*dx,a[1]+t*dy))
+def target(D,p):  # the small circle with a cross drawn at the published position, near p
+    C=[];L=[]
+    for x in D:
+        if x['type']=='f' or not x['color'] or sum(x['color'])>.6: continue
+        b=x['rect']; w,h=b[2]-b[0],b[3]-b[1]
+        if 2.5<w<9 and abs(w-h)<.6 and sum(i[0]=='c' for i in x['items'])>=4: C.append(((b[0]+b[2])/2,(b[1]+b[3])/2,w))
+        L+=[(i[1],i[2]) for i in x['items'] if i[0]=='l' and 3<math.dist(i[1],i[2])<16]
+    O=[]
+    for cx,cy,w in C:
+        k=[s for s in L if math.hypot((s[0][0]+s[1][0])/2-cx,(s[0][1]+s[1][1])/2-cy)<.7 and math.dist(*s)>w*.9]
+        if any(abs((s[1][0]-s[0][0])*(z[1][0]-z[0][0])+(s[1][1]-s[0][1])*(z[1][1]-z[0][1]))<.15*math.dist(*s)*math.dist(*z) for i,s in enumerate(k) for z in k[i+1:]): O.append((cx,cy))
+    return min(O,key=lambda o:math.dist(o,p),default=None)
+def shifts(q,D,R):  # from each real runway to the drawn shapes that have its length, direction and a runway's width
+    O=[]
+    for r in R:
+        p,z=xy(q,r[0]),xy(q,r[1]); L=math.dist(p,z)
+        if L<14: continue
+        u=((z[0]-p[0])/L,(z[1]-p[1])/L); m=((p[0]+z[0])/2,(p[1]+z[1])/2); far=300/1852*q['S']
+        for x in D:
+            b=x['rect']
+            if math.dist(((b[0]+b[2])/2,(b[1]+b[3])/2),m)>far: continue
+            V=[v for i in x['items'] for v in (i[1:] if i[0] in 'lc' else i[1] if i[0]=='qu' else [(i[1][0],i[1][1]),(i[1][2],i[1][3])] if i[0]=='re' else [])]
+            if len(V)<2: continue
+            t=[(v[0]-m[0])*u[0]+(v[1]-m[1])*u[1] for v in V]; o=[-(v[0]-m[0])*u[1]+(v[1]-m[1])*u[0] for v in V]; l,w=max(t)-min(t),max(o)-min(o)
+            if .9<l/L<1.1 and w<max(6,L*.16) and (w>.8 or x['width'] and x['width']>1.5): mt,mo=(max(t)+min(t))/2,(max(o)+min(o))/2; O.append((mt*u[0]-mo*u[1],mt*u[1]+mo*u[0]))
+    return O
+def finals(q,P,c,R):  # aeroplane arrows that point along a runway: metres to its side, metres still to fly to its start
+    O=[]; M=1852/q['S']
+    for z in P:
+        if z['k']!='A' or z['sd']: continue
+        for n in (0,1):
+            if not z['e'][n]: continue
+            A,B=(z['l'][1],z['l'][0]) if n==0 else (z['l'][-2],z['l'][-1]); h=math.atan2(B[1]-A[1],B[0]-A[0]); best=None
+            for r in R:
+                for s,e in (r,r[::-1]):
+                    s,e=xy(q,s),xy(q,e); t=math.atan2(e[1]-s[1],e[0]-s[0])
+                    if math.dist(s,e)*M<150 or abs((h-t+math.pi)%(2*math.pi)-math.pi)>.16: continue
+                    o=(abs(-(B[0]-s[0])*math.sin(t)+(B[1]-s[1])*math.cos(t))*M,-((B[0]-s[0])*math.cos(t)+(B[1]-s[1])*math.sin(t))*M)
+                    if o[0]<1500 and -4000-math.dist(s,e)*M<o[1]<5000 and (best is None or o[0]<best[0]): best=o
+            if best: O.append(best)
+    return O
+def aside(q,P,c,R):  # both ends of the runways miss by the same amount to the same side: that common offset, in page points
+    V=[]
+    for z in P:
+        if z['k']!='A' or z['sd']: continue
+        for n in (0,1):
+            if not z['e'][n]: continue
+            A,B=(z['l'][1],z['l'][0]) if n==0 else (z['l'][-2],z['l'][-1]); h=math.atan2(B[1]-A[1],B[0]-A[0]); best=None
+            for r in R:
+                for s,e in (r,r[::-1]):
+                    s,e=xy(q,s),xy(q,e); t=math.atan2(e[1]-s[1],e[0]-s[0])
+                    if math.dist(s,e)*1852/q['S']<150 or abs((h-t+math.pi)%(2*math.pi)-math.pi)>.16: continue
+                    o=-(B[0]-s[0])*math.sin(t)+(B[1]-s[1])*math.cos(t)
+                    if best is None or abs(o)<abs(best[0]): best=(o,t)
+            if best: V.append((-best[0]*math.sin(best[1]),best[0]*math.cos(best[1]),best[1]))
+    if len(V)<2 or not any(math.cos(a[2]-b[2])<-.95 for a in V for b in V) or any(abs(math.cos(a[2]-b[2]))<.95 for a in V for b in V): return None
+    m=(sum(v[0] for v in V)/len(V),sum(v[1] for v in V)/len(V)); return m if all(math.dist(v[:2],m)*1852/q['S']<28 for v in V) else None
+def cost(O):
+    L=sorted(min(o[0],300) for o in O); n=len(L); return (sum(o[1]<-60 for o in O),(L[n//2]+L[(n-1)//2])/2,n) if n else (0,None,0)
 def one(a):
     c=AD[a]['geometry']['coordinates']; el=AD[a]['properties']['e'] or 0; R=strips(c); out=[]
     for i,(H,D,T) in enumerate(pickle.load(open(f'pk/{a}.pkl','rb'))):
@@ -127,6 +187,23 @@ def one(a):
         # whose altitude it is: the nearest line of its colour
         hh=[h+(sorted((min(seg(h[2],u,w) for u,w in zip(z['l'],z['l'][1:])),z['k'],z['sd']) for z in P if (z['k']=='M' and h[3]=='A') or z['k']==h[3]),) for h in hh]
         P=[z for z in P if z['k']!='M' or any(z['e']) or any(h[3]=='A' and min(seg(h[2],u,w) for u,w in zip(z['l'],z['l'][1:]))<30 for h in hh)]
+        # the placement whose final approaches meet the real runways best; the drawn target may correct a grid that is slightly off (old datum)
+        W=[('now',q)]+[('app' if z is js else 'labels',z) for z in C if z is not q]
+        for n_,z in list(W):
+            s=target(D,xy(z,SIA.get(a,c))); w=s and math.dist(s,xy(z,SIA.get(a,c)))*1852/z['S']
+            if s and 20<w<260: y=dict(z); y['X']+=s[0]-xy(z,SIA.get(a,c))[0]; y['Y']+=s[1]-xy(z,SIA.get(a,c))[1]; W.append((n_+'+target',y))
+        K=[(cost(finals(z,P,c,R)),n_,z) for n_,z in W]; k0=K[0]
+        if k0[0][1] is not None:
+            kb=min((z for z in K if z[0][2]>=k0[0][2]),key=lambda z:z[0][:2]); 
+            if kb[0][0]<k0[0][0] or kb[0][1]<k0[0][1]-8: k0=kb
+        if k0[0][1] is not None and k0[0][1]>35:      # the plate's own grid is off: lay its drawn runway on the real one, if the approaches then meet it
+            Y=[]
+            for s in shifts(k0[2],D,R): y=dict(k0[2]); y['X']+=s[0]; y['Y']+=s[1]; Y.append((cost(finals(y,P,c,R)),'runway',y,math.hypot(*s)))
+            Y=[z for z in Y if z[0][2]>=k0[0][2] and z[0][0]<=k0[0][0] and z[0][1]<min(25,k0[0][1]-15)]
+            s=aside(k0[2],P,c,R)
+            if not Y and s: y=dict(k0[2]); y['X']+=s[0]; y['Y']+=s[1]; k0=(cost(finals(y,P,c,R)),'approaches',y)
+            if Y: k0=min(Y,key=lambda z:z[0][1]+z[3]*1852/k0[2]['S']*.1)[:3]
+        fit,how,q=k0; q=dict(q); q.setdefault('dr',(0,None))
         # arrows along the runway line
         al=[]
         for z in P:
@@ -136,7 +213,7 @@ def one(a):
                     for r in R:
                         p,s=xy(q,r[0]),xy(q,r[1]); t=math.atan2(s[1]-p[1],s[0]-p[0]); df=abs((h-t+math.pi/2)%math.pi-math.pi/2)
                         if df<.14 and math.dist(p,s)>5: al.append((abs((B[0]-p[0])*math.sin(t)-(B[1]-p[1])*math.cos(t))*1852/q['S']))
-        out.append(dict(rw=q.get('rw'),e=q.get('e'),a=a,p=i,S=round(q['S'],1),agree=bool(agree),both=bool(js and g),n=q.get('n'),dr=q['dr'],nr=len(R),paths=P,hh=hh,lone=lone,el=el,al=sorted(al)[:3],g=q))
+        out.append(dict(fit=fit,how=how,rw=q.get('rw'),e=q.get('e'),a=a,p=i,S=round(q['S'],1),agree=bool(agree),both=bool(js and g),n=q.get('n'),dr=q['dr'],nr=len(R),paths=P,hh=hh,lone=lone,el=el,al=sorted(al)[:3],g=q))
     return out
 if __name__=='__main__':
     L=[a for a in sorted(f[3:7] for f in glob.glob('pk/*.pkl')) if a in AD]; R=[q for r in Pool(8).map(one,L,3) for q in r]; pickle.dump(R,open('ext.pkl','wb'))

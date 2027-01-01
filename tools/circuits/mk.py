@@ -1,7 +1,8 @@
 import pickle,json,math,re,collections
 from circ import AD,ll,xy,dlen
 R=[q for q in pickle.load(open('ext.pkl','rb')) if 'why' not in q]
-def good(q): return q['dr'][0]>0 or (q['al'] and q['al'][0]<=60) or (q['agree'] and q['n'] and sum(q['n'])>=4)
+EYE={'LFIP'}   # looked at: the runway is in place, the final is drawn beside it
+def good(q): return q['a'] in EYE or q['how'] in('runway','approaches') or q['fit'][0]*2<=sum(any(z['e']) for z in q['paths'] if z['k']=='A') and (q['fit'][1] is None or q['fit'][1]<130) and (q['dr'][0]>0 or (q['al'] and q['al'][0]<=60) or (q['agree'] and q['n'] and sum(q['n'])>=4))
 def dp(l,e):
     if len(l)<3: return l
     a,b=l[0],l[-1]; L=math.dist(a,b); d=[(abs((p[0]-a[0])*(b[1]-a[1])-(p[1]-a[1])*(b[0]-a[0]))/L if L>.01 else math.dist(p,a)) for p in l[1:-1]]; m=max(d)

@@ -263,7 +263,7 @@ function readOgimet() {
   const W = c.width, D = x.getImageData(0, 0, W, 416).data, at = (i, j) => (j * W + i) * 4, grey = o => Math.abs(D[o] - 130) < 7 && Math.abs(D[o + 1] - 130) < 7 && Math.abs(D[o + 2] - 130) < 7;
   OG = null; if (W !== 896) return; const skip = new Set(); for (let i = 66; i < 831; i++) { let n = 0; for (let j = 33; j < 416; j++) n += grey(at(i, j)); if (n > 150) skip.add(i); }
   const R = []; for (let j = 33; j < 416; j++) { let n = 0; for (let i = 66; i < 831; i++) if (!skip.has(i)) n += grey(at(i, j)); if (n > 90) R.push(j); }
-  if (R.length !== 11) return;
+  R.splice(11); if (R.length < 11 || R.some((v, i) => i > 1 && v - R[i - 1] < R[i - 1] - R[i - 2])) return;      // 550 to 50, wider and wider; flat ground can look like one more line below
   const lo = G.mode === 'here' ? G.elev : 0, a = 5000 - lo, b = 10000 - lo, p = (416 - R[10]) / a, q = (416 - R[9]) / b, k2 = (q - p) / (b - a), k1 = p - k2 * a, ft = z => k1 * (z - lo) + k2 * (z - lo) ** 2;
   const Y = z => { if (z <= 5000) return 416 - ft(z); const i = Math.min(10, Math.ceil(z / 5000)); return lerp(R[11 - i + 1], R[11 - i], (z - (i - 1) * 5000) / 5000); };
   const cloudy = (i, j) => { const o = at(i, j), m = Math.min(D[o], D[o + 1], D[o + 2]); return m >= 185 && Math.max(D[o], D[o + 1], D[o + 2]) - m <= 6; };

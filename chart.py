@@ -151,6 +151,23 @@ def add_missing(c, extra):  # airfields open flightmaps leaves out (nearly all b
     return c
 
 
+# open flightmaps against the SIA's plates, all 419 compared on 2027-01-02: field -> (its frequencies then, the plate's, other properties, position). Frequencies give way as soon as its own change.
+FIX = {'LFAK': (None, 'Radio 123.500', {}, [2.54889, 51.03944]), 'LFKG': (None, 'TWR 118.350, APP 119.900', {'v': 3}, None), 'LFOX': ('Radio 119.055', 'Radio 119.050', {}, None),
+       'LFPE': ('TWR 120.150, TWR 126.725', 'TWR 120.155, ATIS 126.730', {}, None), 'LFPN': ('TWR 119.305, TWR 120.755, ATIS 127.480, SMC 122.130, FIS 119.305', 'TWR 120.755, ATIS 127.480, SMC 122.130, FIS 119.305', {}, None),
+       'LFPX': ('TWR 125.275, TWR 129.525, SMC 121.900', 'TWR 129.530, ATIS 125.280, SMC 121.905', {}, None), 'LFPZ': ('TWR 118.000, TWR 131.025, SMC 121.950', 'TWR 118.005, ATIS 131.030, SMC 121.955', {}, None),
+       'LFRS': ('TWR 118.650,', 'TWR 118.655,', {}, None), 'LFST': ('TWR 119.255,', 'TWR 119.250,', {}, None), 'LFYG': (None, None, {'e': 324}, None),
+       'LFXA': ('TWR 122.100', 'Radio 129.755, TWR 122.100', {'n': 'Amberieu', 'v': 3}, [5.33778, 45.97972])}
+
+
+def correct(c):
+    for f in c['ad']['features']:
+        p = f['properties']; was, now, more, xy = FIX.get(p['c'], (None, None, {}, None)); p.update(more)
+        if xy: f['geometry']['coordinates'] = xy
+        if now and (was is None and not p.get('f') or was and was.endswith(',') and p.get('f', '').startswith(was) or was and p.get('f') == was):
+            p['f'] = p['f'].replace(was, now, 1) if was else now; p['f1'] = p['f'].split(', ')[0].split()[-1]
+    return c
+
+
 AIP = 'https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_{0}/FRANCE/'
 
 
@@ -218,11 +235,11 @@ def missing(): return json.load(open(os.path.join(os.path.dirname(os.path.abspat
 
 def latest(old=None):
     code, start = cycle()
-    return from_aip(add_missing(build(fetch(URL.format(code)), code, start), missing()), old)
+    return from_aip(correct(add_missing(build(fetch(URL.format(code)), code, start), missing())), old)
 
 
 if __name__ == '__main__':
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chart.json'); old = json.load(open(path, encoding='utf8')) if os.path.exists(path) else None
-    c = from_aip(add_missing(build(open(sys.argv[1], 'rb').read(), *cycle()), missing()), old) if len(sys.argv) > 1 else latest(old)
+    c = from_aip(correct(add_missing(build(open(sys.argv[1], 'rb').read(), *cycle()), missing())), old) if len(sys.argv) > 1 else latest(old)
     with open(path, 'w') as f: json.dump(c, f, separators=(',', ':'), ensure_ascii=False)
     print(c['cycle'], c['start'], {k: len(v['features']) for k, v in c.items() if k not in ('obs', 'siv') and isinstance(v, dict)}, len(c['obs']) // 5, 'obstacles', len(c['siv']), 'sectors')

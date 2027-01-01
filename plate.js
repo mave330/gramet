@@ -64,7 +64,9 @@ const Plate = (() => {
   function fit(o, OPS, field) {
     const d = read(o, OPS); for (const box of frame(d).slice(0, 12)) { const r = solve(d, box, field); if (r) return r; } return null;
   }
-  function solve({ seg, txt, fill }, box, field) {
+  // Labels two minutes apart can be odd (17', 19', 21'), so every minute is tried; even ones alone (16', 18') only when that leaves a doubt.
+  function solve(d, box, field) { return solve1(d, box, field, 1) || solve1(d, box, field, 2); }
+  function solve1({ seg, txt, fill }, box, field, step) {
     const [x0, y0, x1, y1] = box, { A, O } = labels(txt, box, marks(seg, box)), cos = Math.cos(field.lat * Math.PI / 180), LA = ladders(A), LO = ladders(O), U = [20, 10, 5, 2, 1, .5], sets = [];
     for (const a of LA) for (const o of LO) for (const u of U) for (const w of U) if (Math.abs(o.s / w / (a.s / u) / cos - 1) < .02) sets.push([a, o, u, w]);
     if (!LA.length && LO.length) for (const a of A) for (const w of U) sets.push([{ r: [{ ...a, n: 0 }], s: LO[0].s / cos }, LO[0], w, w]); if (!LO.length && LA.length) for (const o of O) for (const w of U) sets.push([LA[0], { r: [{ ...o, n: 0 }], s: LA[0].s * cos }, w, w]);
@@ -76,11 +78,11 @@ const Plate = (() => {
     for (const p of hd) for (const q of hd) if (p.font === q.font && p.y > q.y + 5 && p.y < q.y + 18) { const g = tail(p, 2), h = tail(q, 3); if (g && h) known(p.font, two(a1) + two(a2) + String(o1).padStart(3, '0') + two(o2), [...g, ...h]); }
     const good = [];
     for (const [lat, lon, u, w] of sets) {
-      const py = lat.s / u, px = lon.s / w;      // points per minute
+      const py = lat.s / u, px = lon.s / w, su = u === 2 ? step : u, sw = w === 2 ? step : w;      // points per minute
       for (let n = Math.ceil(-90); n < 90; n++) {
-        const la0 = Math.floor(field.lat * 60 / u) * u + n * u, y = lat.r[0].v + (field.lat * 60 - la0) * py - lat.r[0].n * lat.s; if (y < y0 || y > y1) continue;
+        const la0 = Math.floor(field.lat * 60 / su) * su + n * su, y = lat.r[0].v + (field.lat * 60 - la0) * py - lat.r[0].n * lat.s; if (y < y0 || y > y1) continue;
         for (let k = -90; k < 90; k++) {
-          const lo0 = Math.floor(field.lon * 60 / w) * w + k * w, x = lon.r[0].v + (field.lon * 60 - lo0) * px - lon.r[0].n * lon.s; if (x < x0 || x > x1) continue;
+          const lo0 = Math.floor(field.lon * 60 / sw) * sw + k * sw, x = lon.r[0].v + (field.lon * 60 - lo0) * px - lon.r[0].n * lon.s; if (x < x0 || x > x1) continue;
           const M = new Map(D), back = new Map(); for (const [g, v] of M) back.set(g.split('#')[0] + '|' + v, g); let hits = 0, miss = 0;
           const B = new Map(); const test = (font, g, s) => { const key = font + g, f = M.get(key); if (f != null) { f === s ? hits++ : miss++; return; } for (const [q, v] of M) if (v === s && q.startsWith(font) && q !== key) { miss++; return; } M.set(key, s); };
           const deg = v => { const A = Math.abs(v); return [Math.floor(A / 60), two(Math.floor(A % 60)), A % 1 > .2]; };

@@ -23,13 +23,13 @@ def labels(T,D,c):  # -> ticks, labels [(minutes from the field, x, y)]
                 a,b=it[1:3]
                 if near(a[0],b[0],.3): V.add((round((a[0]+b[0])/2,2),round((a[1]+b[1])/2)))
                 if near(a[1],b[1],.3): Hh.add((round((a[1]+b[1])/2,2),round((a[0]+b[0])/2)))
-    la={};lo={}; sg=-1 if c[0]<0 else 1; Q=r"(?: ?(\d\d(?:[.,]\d)?) ?(?:''|\"|”|’’|´´)?)?"
+    la={};lo={}; sg=-1 if c[0]<0 else 1; Q=r"(?: ?(\d\d(?:[.,]\d)?) ?(?:''|\"|”|’’|‘‘|´´)?)?"
     val=lambda m:int(m[1].replace('O','0'))*60+int(m[2])+(float(m[3].replace(',','.'))/60 if m[3] else 0)
     for t in T:
         if t['d'][0]<.99: continue
-        s=P(t['t']); m=re.fullmatch(r"(\d\d) ?° ?(\d\d) ?['’´`]"+Q,s)
+        s=P(t['t']); m=re.fullmatch(r"(\d\d) ?° ?(\d\d) ?['’‘´`]"+Q,s)
         if m and abs(int(m[1])-c[1])<2: la[(val(m),round(t['p'][1]))]=(val(m)-c[1]*60,t['p'][0],t['p'][1])
-        m=re.fullmatch(r"([0O]\d\d) ?° ?(\d\d) ?['’´`]"+Q,s)
+        m=re.fullmatch(r"([0O]\d\d) ?° ?(\d\d) ?['’‘´`]"+Q,s)
         if m and abs(int(m[1].replace('O','0'))-abs(c[0]))<2:
             for sgn in ((1,-1) if abs(c[0])<.6 else (sg,)): lo[(sgn*val(m),round(t['p'][0]))]=(sgn*val(m)-c[0]*60,t['p'][0],t['p'][1])
     return V,Hh,list(la.values()),list(lo.values())
