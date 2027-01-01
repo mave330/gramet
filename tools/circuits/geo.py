@@ -52,7 +52,7 @@ def solve2(V,H,la,lo,c,boxes):  # the scale and position that put the most label
             n=rA[0]+rO[0]; tot=len({r for r,_ in cA})+len({r for r,_ in cO}); sc=(n,rA[1]+rO[1])
             if n>=3 and (best is None or sc>best['sc']): best=dict(S=s,X=rO[2],Y=rA[2],k=k,c=(c[0]*60,c[1]*60),n=(rA[0],rO[0]),tot=tot,sc=sc,box=b,er=0)
     return best
-def nst(D): return sum(1 for x in D if x['type']!='f' and x['color'] and x['width'] and 1.37<x['width']<1.46 and kind(x['color']))
+def nst(D): return sum(1 for x in D if x['type']!='f' and x['color'] and x['width'] and 1.27<x['width']<1.46 and kind(x['color']))
 def place(a,i,H,D,T):
     c=AD[a]['geometry']['coordinates']; js=next((jsfit(r,H,c) for r in FIT[a]['fit'] if r['p']==i),None); V,Hh,la,lo=labels(T,D,c)
     F=frames(D)[:8]; g=solve2(V,Hh,la,lo,c,([js['box']] if js else [])+F)

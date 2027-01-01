@@ -110,7 +110,7 @@ def one(f):
     if a not in AD: return a,None
     d=fitz.open(f); R=[]
     for i in range(min(4,len(d))):
-        p=d[i]; n=sum(1 for x in p.get_drawings() if x['type']!='f' and x['color'] and x['width'] and 1.37<x['width']<1.46 and kind(x['color']))
+        p=d[i]; n=sum(1 for x in p.get_drawings() if x['type']!='f' and x['color'] and x['width'] and 1.27<x['width']<1.46 and kind(x['color']))
         if not n: continue
         D,T,js,g,la,lo=page(a,d,i); c=AD[a]['geometry']['coordinates']; off=None
         if js and g:

@@ -140,6 +140,17 @@ def build(data, code, start):
     return {'cycle': code, 'start': str(start), 'end': str(start + datetime.timedelta(days=28)), 'asp': fc(out), 'act': fc(sites), 'ad': fc(fields), 'rwy': fc(strips), 'pts': fc(pts), 'nav': fc(nav)}
 
 
+def add_missing(c, extra):  # airfields open flightmaps leaves out (nearly all between Lyon, the Alps and the Ardeche), read from the SIA's plates; its own entry wins as soon as it has one
+    have = {f['properties']['c'] for f in c['ad']['features']}
+    for a in extra:
+        if a['c'] in have: continue
+        R = sorted(a['rwy'], key=lambda r: -r['l'])
+        c['ad']['features'].append(feat('Point', a['xy'], c=a['c'], n=a['n'], k='AD', e=a['e'], v=a['v'], b=R[0]['b'] if R else None, p=int(any(r['p'] for r in R)), l=R[0]['l'] if R else 0,
+                                        R='; '.join(f"{r['d']} {r['l']} m {'asph' if r['p'] else 'grass'}" for r in R), f=a['f'], f1=a['f'].split()[-1]))
+        c['rwy']['features'] += [feat('LineString', r['xy'], d=r['d'], p=r['p'], w=r['w']) for r in R]
+    return c
+
+
 AIP = 'https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_{0}/FRANCE/'
 
 
@@ -202,13 +213,16 @@ def from_aip(c, old=None):  # adds both; keeps the previous ones when the SIA do
     return c
 
 
+def missing(): return json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fields.json'), encoding='utf8'))
+
+
 def latest(old=None):
     code, start = cycle()
-    return from_aip(build(fetch(URL.format(code)), code, start), old)
+    return from_aip(add_missing(build(fetch(URL.format(code)), code, start), missing()), old)
 
 
 if __name__ == '__main__':
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chart.json'); old = json.load(open(path, encoding='utf8')) if os.path.exists(path) else None
-    c = from_aip(build(open(sys.argv[1], 'rb').read(), *cycle()), old) if len(sys.argv) > 1 else latest(old)
+    c = from_aip(add_missing(build(open(sys.argv[1], 'rb').read(), *cycle()), missing()), old) if len(sys.argv) > 1 else latest(old)
     with open(path, 'w') as f: json.dump(c, f, separators=(',', ':'), ensure_ascii=False)
     print(c['cycle'], c['start'], {k: len(v['features']) for k, v in c.items() if k not in ('obs', 'siv') and isinstance(v, dict)}, len(c['obs']) // 5, 'obstacles', len(c['siv']), 'sectors')

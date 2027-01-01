@@ -189,7 +189,7 @@ const Extra = window.Extra = (() => {
   }
 
   // ---------- circuits, traced from the SIA's VFR plates into circuits.json ----------
-  const TYPE = { A: ['Aeroplanes', '#111'], U: ['Microlights', '#8a1f9c'], H: ['Helicopters', '#00803c'] }, LINES = ['x-ci0', 'x-ci', 'x-cid', 'x-cis', 'x-cia', 'x-cih'], CZ = 10.5; let rounds = null, roundsT = 0;
+  const TYPE = { A: ['Aeroplanes', '#111'], G: ['Gliders', '#111'], M: ['Microlights', '#a34700'], H: ['Helicopters', '#00803c'], S: ['Special use', '#111'], D: ['Departures', '#8a1f9c'] }, LINES = ['x-ci0', 'x-ci', 'x-cid', 'x-cis', 'x-cia', 'x-cih'], CZ = 10.5; let rounds = null, roundsT = 0;
   async function circuits() {
     if (!map || !shown || !map.getLayer('x-ci')) return; for (const l of LINES) map.setLayoutProperty(l, 'visibility', X.set.circ ? 'visible' : 'none');
     if (!X.set.circ || rounds || map.getZoom() < CZ - 1 || Date.now() - roundsT < 15000) return; roundsT = Date.now();
@@ -202,7 +202,7 @@ const Extra = window.Extra = (() => {
   }
   function circuitLayers(below) {
     for (const k in TYPE) X.icon('ci' + k, 18, x => { x.beginPath(); x.moveTo(0, -7); x.lineTo(5, 6); x.lineTo(0, 3.500); x.lineTo(-5, 6); x.closePath(); x.lineWidth = 2.500; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = TYPE[k][1]; x.fill(); });
-    for (const s of ['x-cil', 'x-cia', 'x-cih']) map.addSource(s, { type: 'geojson', data: E }); const col = ['match', ['get', 'k'], 'U', TYPE.U[1], 'H', TYPE.H[1], TYPE.A[1]], w = ['interpolate', ['linear'], ['zoom'], 10.5, 1.2, 13, 2.4, 15, 3.2], vis = { visibility: X.set.circ ? 'visible' : 'none' };
+    for (const s of ['x-cil', 'x-cia', 'x-cih']) map.addSource(s, { type: 'geojson', data: E }); const col = ['match', ['get', 'k'], 'M', TYPE.M[1], 'D', TYPE.D[1], 'H', TYPE.H[1], TYPE.A[1]], w = ['interpolate', ['linear'], ['zoom'], 10.5, 1.2, 13, 2.4, 15, 3.2], vis = { visibility: X.set.circ ? 'visible' : 'none' };
     map.addLayer({ id: 'x-ci0', type: 'line', source: 'x-cil', minzoom: CZ, layout: { ...vis, 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-opacity': .75, 'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.800, 13, 5, 15, 6.500] } }, below);
     for (const [id, s, d] of [['x-ci', 0], ['x-cid', 1, [3.5, 2]], ['x-cis', 2, [5, 1.6, .8, 1.6]]]) map.addLayer({ id, type: 'line', source: 'x-cil', minzoom: CZ, filter: ['==', ['get', 's'], s], layout: { ...vis, 'line-join': 'round' }, paint: { 'line-color': col, 'line-width': w, ...(d ? { 'line-dasharray': d } : {}) } }, below);
     map.addLayer({ id: 'x-cia', type: 'symbol', source: 'x-cia', minzoom: CZ, layout: { ...vis, 'icon-image': ['get', 'i'], 'icon-rotate': ['get', 'b'], 'icon-rotation-alignment': 'map', 'icon-size': ['interpolate', ['linear'], ['zoom'], 10.5, .6, 13, 1, 15, 1.300], 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, below);

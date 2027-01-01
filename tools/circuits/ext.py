@@ -88,6 +88,8 @@ def heights(T,box,elev):
         if q: u=min(q,key=lambda u:math.dist(u['p'],t['p'])); used.add(id(u)); O.append((int(m[1]),int(re.sub(r'\D','',u['t'])),((t['p'][0]+u['p'][0])/2,(t['p'][1]+u['p'][1])/2),kind(t['c']),t['d']))
     lone=[t['t'] for t in N if re.fullmatch(r'\(\d{3,4}\)',t['t']) and id(t) not in used]
     return O,lone
+def seg(p,a,b):
+    dx,dy=b[0]-a[0],b[1]-a[1]; t=max(0,min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/((dx*dx+dy*dy) or 1))); return math.dist(p,(a[0]+t*dx,a[1]+t*dy))
 def one(a):
     c=AD[a]['geometry']['coordinates']; el=AD[a]['properties']['e'] or 0; R=strips(c); out=[]
     for i,(H,D,T) in enumerate(pickle.load(open(f'pk/{a}.pkl','rb'))):
@@ -103,19 +105,28 @@ def one(a):
         if q['S']<34: out.append(dict(a=a,p=i,why='area',S=q['S'])); continue
         L=[]
         for x in D:
-            if x['type']=='f' or not x['color'] or not x['width'] or not 1.37<x['width']<1.46: continue
+            if x['type']=='f' or not x['color'] or not x['width'] or not 1.27<x['width']<1.46: continue
             k=kind(x['color'])
             if not k: continue
             nn=re.findall(r'[\d.]+',x['dashes'].split(']')[0]); d=0 if not nn else 1 if len(nn)==2 else 2
             for l in flat(x['items']):
                 if dlen(l)>7 and sum(inside(b,z,1) for z in l)>len(l)*.6: L.append([k,d,l])
+        for x in D:      # microlight circuits: thin, dashed 4 on 2 off
+            if x['type']=='f' or not x['color'] or not x['width'] or not .53<x['width']<.75 or kind(x['color'])!='A': continue
+            nn=[float(v) for v in re.findall(r'[\d.]+',x['dashes'].split(']')[0])]
+            if len(nn)!=2 or not 3.5<nn[0]<6.5 or not 1.7<nn[0]/nn[1]<2.3: continue
+            for l in flat(x['items']):
+                if dlen(l)>7 and sum(inside(b,z,1) for z in l)>len(l)*.6: L.append(['M',1,l])
         L=[v for n,v in enumerate(L) if not any(w[0]==v[0] and len(w[2])==len(v[2]) and math.dist(w[2][0],v[2][0])<.4 and math.dist(w[2][-1],v[2][-1])<.4 for w in L[:n])]
-        AR={k:arrows(D,k,b) for k in 'AHU'}; hh,lone=heights(T,b,el)
+        AR={k:arrows(D,k,b) for k in 'AHU'}; AR['M']=AR['A']; hh,lone=heights(T,b,el)
         P=[]
         for k,d,l in L:
             e=[0,0]
             for n,(z,y) in enumerate(((l[0],l[1]),(l[-1],l[-2]))): h=math.dist(z,y) or 1; e[n]=int(any(math.dist(z,(x,w))<s*.75+1 and (z[0]-y[0])/h*ux+(z[1]-y[1])/h*uy>.85 for x,w,s,ux,uy in AR[k]))
             P.append(dict(k=k,sd=d,l=l,e=e))
+        # whose altitude it is: the nearest line of its colour
+        hh=[h+(sorted((min(seg(h[2],u,w) for u,w in zip(z['l'],z['l'][1:])),z['k'],z['sd']) for z in P if (z['k']=='M' and h[3]=='A') or z['k']==h[3]),) for h in hh]
+        P=[z for z in P if z['k']!='M' or any(z['e']) or any(h[3]=='A' and min(seg(h[2],u,w) for u,w in zip(z['l'],z['l'][1:]))<30 for h in hh)]
         # arrows along the runway line
         al=[]
         for z in P:
