@@ -14,7 +14,7 @@ import concurrent.futures, gzip, http.cookiejar, json, os, re, threading, time, 
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PUBLIC = {'index.html', 'app.js', 'map.js', 'extra.js', 'trip.js', 'fly.js', 'plate.js', 'log.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'maplibre-gl.js', 'maplibre-gl.css', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
+PUBLIC = {'index.html', 'app.js', 'map.js', 'extra.js', 'trip.js', 'fly.js', 'plate.js', 'log.js', 'alert.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'maplibre-gl.js', 'maplibre-gl.css', 'sw.js', 'airports.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'}
 SITE, KEEP, PER_HOUR = 'https://www.ogimet.com', 1800, 60
 cache, stamps, lock = {}, [], threading.Lock()
 

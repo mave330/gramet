@@ -2,11 +2,12 @@
 
 notams()       every en-route NOTAM of the five French FIRs, from SOFIA-Briefing (DGAC, Licence Ouverte 2.0), kept 20 minutes
 notams_at(ad)  NOTAM of one airfield, kept 20 minutes
-traffic(la,lo) aircraft around a point: Open Glider Network (gliders, FLARM, SafeSky users who share) + adsb.fi (ADS-B), kept 5 seconds
+traffic(la,lo) aircraft around a point: Open Glider Network (gliders, FLARM, SafeSky users who share), read live from its stream, or from its web page when the stream is down
+               + adsb.fi (ADS-B and MLAT), or adsb.lol when it is down. Kept 3 seconds. Heights are above sea level
 plates()       airfields that have a VFR plate;  plate(ad) the SIA's own PDF, unchanged
 """
 import http.client, chart as ofm
-import concurrent.futures, datetime, gzip, http.cookiejar, json, re, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import concurrent.futures, datetime, gzip, http.cookiejar, json, math, random, re, socket, statistics, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 
 SOFIA, SIA = 'https://sofia-briefing.aviation-civile.gouv.fr/sofia', 'https://www.sia.aviation-civile.gouv.fr/media/dvd'
 FIRS = ['LFBB', 'LFEE', 'LFFF', 'LFMM', 'LFRR']
@@ -95,10 +96,78 @@ def _notams_at(ad): return squeeze([sofia('postAeroPibRequest', [('aero[]', ad)]
 
 
 # ---------- traffic ----------
-_turn, _last = threading.Lock(), {}      # _last: the newest good answer of each source, per area
+_next, _turn, _last = [0], threading.Lock(), {}      # _last: the newest good answer of each source, per area
+
+
+GEOID = 160      # feet: over France the ellipsoid, which transponders measure from, lies 45 to 54 m under sea level
+BEACON = re.compile(r'^[^>]+>([^,:]+),.*?:/(\d\d)(\d\d)(\d\d)h(\d\d)([\d.]+)([NS]).(\d{3})([\d.]+)([EW]).(?:(\d{3})/(\d{3}))?/?A=(-?\d+)(?: !W(.)(.)!)?.*? id([0-9A-F]{2})([0-9A-F]{6})\b(?: ([+-]\d+)fpm)?')
+
+
+class Stream:
+    """The Open Glider Network as it is sent, one or two seconds old (its web page: two to eight). Transponders are left out: adsb.fi has them all.
+    Keeps the wishes in its device list: nothing of those who do not want to be tracked, no registration of those who do not want to be named."""
+    HOST, AREA = ('aprs.glidernet.org', 14580), (52.5, -7.5, 40.5, 12)      # north, west, south, east
+
+    def __init__(self): self.have, self.lock, self.names, self.no, self.ddb, self.up, self.last, self.on = {}, threading.Lock(), {}, set(), 0, 0, 0, False
+
+    def start(self):
+        with self.lock:
+            if self.on: return
+            self.on = True
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def devices(self):
+        d = json.loads(get('https://ddb.glidernet.org/download/?j=1', 20_000_000, 40))['devices']
+        if len(d) < 5000: raise ValueError('device list')
+        self.no = {a['device_id'].upper() for a in d if a['tracked'] != 'Y'}; self.names = {a['device_id'].upper(): (a['registration'].strip(), a['aircraft_model'].strip()) for a in d if a['tracked'] == 'Y' == a['identified'] and a['registration'].strip()}; self.ddb = time.time()
+
+    def take(self, line, now):
+        m = BEACON.match(line)
+        if not m: return
+        b, x = int(m[16], 16), m[17]; kind = b >> 2 & 15
+        if b & 0xC0 or x in self.no or kind == 15: return      # asked not to be shown
+        t = now - ((now - int(m[2]) * 3600 - int(m[3]) * 60 - int(m[4]) + 43200) % 86400 - 43200)
+        if not -5 < now - t < 60: return
+        la, lo = int(m[5]) + (float(m[6]) + int(m[14] if (m[14] or '').isdigit() else 0) / 1000) / 60, int(m[8]) + (float(m[9]) + int(m[15] if (m[15] or '').isdigit() else 0) / 1000) / 60; sky = m[1] == 'OGNSKY'; name = self.names.get(x, ('', ''))
+        a = dict(x=x, y=round(-la if m[7] == 'S' else la, 5), z=round(-lo if m[10] == 'W' else lo, 5), h=int(m[13]), g=int(m[12] or 0), d=int(m[11] or 0) % 360, v=int(m[18] or 0), c=name[0], k=kind, o='SafeSky' if sky else 'OGN', light=kind in (1, 2, 3, 5, 6, 7, 8, 11, 12) or sky and kind == 0)
+        if name[1] and name[1] != 'Unknown': a['m'] = name[1]
+        with self.lock:
+            if x not in self.have or self.have[x][0] <= t: self.have[x] = (min(t, now), a)
+
+    def run(self):
+        wait = 5
+        while True:
+            try:
+                if time.time() - self.ddb > 86400:
+                    try: self.devices()
+                    except (Down, ValueError, KeyError, TypeError):
+                        if not self.ddb: raise Down('device list')      # without the list their wishes are not known
+                with socket.create_connection(self.HOST, timeout=15) as c:
+                    c.sendall(('user GRM%05d pass -1 vers gramet 1 filter a/%s/%s/%s/%s -u/OGADSB/OGNSDR/OGNDVS\r\n' % (random.randrange(100000), *self.AREA)).encode()); c.settimeout(60); self.up, rest, began = time.time(), b'', time.time()
+                    while time.time() - began < 86400:      # once a day: again, with a fresh list
+                        got = c.recv(65536)
+                        if not got: break
+                        now = self.last = time.time(); wait = 5; *L, rest = (rest + got).split(b'\n')
+                        for l in L: self.take(l.decode('utf8', 'replace'), now)
+                        if len(self.have) > 400:
+                            with self.lock: self.have = {k: v for k, v in self.have.items() if now - v[0] < 90}
+            except (OSError, Down, http.client.HTTPException) as e: print('glider stream', repr(e)[:100], flush=True)
+            self.up = 0; time.sleep(wait); wait = min(wait * 2, 300)
+
+    def area(self, n, s, e, w):      # None: not ready, ask the web page
+        now = time.time(); self.start()
+        if not self.up or now - self.up < 40 or now - self.last > 30: return None
+        with self.lock: return [{**a, 's': round(now - t, 1)} for t, a in self.have.values() if now - t < 60 and s < a['y'] < n and w < a['z'] < e]
+
+
+stream = Stream()
 
 
 def ogn(n, s, e, w):      # Open Glider Network, by the edges of an area
+    got = stream.area(n, s, e, w); return page(n, s, e, w) if got is None else got
+
+
+def page(n, s, e, w):
     u, out = f'https://live.glidernet.org/lxml.php?a=0&b={n}&c={s}&d={e}&e={w}&z=2', []
     try: raw = get(u, wait=4)
     except Down: time.sleep(.5); raw = get(u, wait=4)
@@ -109,32 +178,55 @@ def ogn(n, s, e, w):      # Open Glider Network, by the edges of an area
         try:
             age, kind, sky = int(f[6]), int(f[10]) & 15, f[11] == 'SafeSky'
             if age > 60 or kind == 15: continue
-            out.append(dict(x=f[12].upper() if f[12] != '0' else f[13], y=float(f[0]), z=float(f[1]), h=round(int(f[4]) * 3.28084), g=round(int(f[8]) / 1.852), d=int(f[7]), v=round(float(f[9]) * 196.85, -1), c='' if f[3] == f[13] else f[3], k=kind, s=age, o='SafeSky' if sky else 'OGN', light=kind in (1, 2, 3, 5, 6, 7, 8, 11, 12) or sky and kind == 0))
+            out.append(dict(x=f[12].upper() if f[12] != '0' else f[13], y=float(f[0]), z=float(f[1]), h=round(int(f[4]) * 3.28084), g=round(int(f[8]) / 1.852), d=int(f[7]), v=round(float(f[9]) * 196.85, -1), c='' if f[3] == f[13] else f[3], k=kind, s=age, o='SafeSky' if sky else 'OGN', light=kind in (1, 2, 3, 5, 6, 7, 8, 11, 12) or sky and kind == 0, w=1))      # w: from the web page, where transponders have made-up numbers
         except (ValueError, IndexError): continue
     return out
 
 
-def adsb(la, lo, reach):      # adsb.fi, around a point
-    with _turn: raw = get(f'https://opendata.adsb.fi/api/v3/lat/{la}/lon/{lo}/dist/{reach}', wait=8); time.sleep(1.05)      # one a second is their limit
-    out = []
-    for a in json.loads(raw).get('ac') or []:
-        if 'lat' not in a or a.get('seen_pos', 0) > 60 or a.get('alt_baro') == 'ground': continue
-        h = a.get('alt_geom', a.get('alt_baro')); cat = a.get('category') or ''
-        out.append(dict(x=a['hex'].upper().lstrip('~'), y=round(a['lat'], 5), z=round(a['lon'], 5), h=h, g=round(a.get('gs') or 0), d=round(a.get('track') or 0), v=a.get('geom_rate', a.get('baro_rate')) or 0, c=(a.get('r') or a.get('flight') or '').strip(), m=a.get('t', ''), k=3 if cat == 'A7' else 1 if cat == 'B1' else 9 if cat in ('A2', 'A3', 'A4', 'A5') else 8, s=round(a.get('seen_pos', 0)), o='ADS-B', light=cat in ('', 'A0', 'A1', 'A7', 'B1', 'B2', 'B4')))
+def adsb(la, lo, reach):      # adsb.fi, around a point; adsb.lol is the spare
+    try:
+        with _turn:      # one a second is their limit
+            time.sleep(max(0, _next[0] - time.time())); _next[0] = time.time() + 1.05; raw = json.loads(get(f'https://opendata.adsb.fi/api/v3/lat/{la}/lon/{lo}/dist/{reach}', wait=6))
+    except (Down, ValueError): raw = json.loads(get(f'https://api.adsb.lol/v2/point/{la}/{lo}/{reach}', wait=8))
+    L, out = [a for a in raw.get('ac') or [] if 'lat' in a and a.get('seen_pos', 0) <= 60 and a.get('alt_baro') != 'ground'], []
+    gap = [a['alt_geom'] - a['alt_baro'] for a in L if 'alt_geom' in a and a.get('alt_baro', 99999) < 12000]; gap = statistics.median(gap) if len(gap) > 1 else None      # what the day's pressure adds to a transponder's height, told by the aircraft that send both
+    for a in L:
+        h, cat = a.get('alt_geom'), a.get('category') or ''
+        if h is None and 'alt_baro' in a: h = a['alt_baro'] + (GEOID if gap is None else gap)
+        r = dict(x=a['hex'].upper().lstrip('~'), y=round(a['lat'], 5), z=round(a['lon'], 5), h=None if h is None else round(h - GEOID), g=round(a.get('gs') or 0), d=round(a.get('track') or 0), v=a.get('geom_rate', a.get('baro_rate')) or 0, c=(a.get('r') or a.get('flight') or '').strip(), m=a.get('t', ''), k=3 if cat == 'A7' else 1 if cat == 'B1' else 9 if cat in ('A2', 'A3', 'A4', 'A5') else 8, s=round(a.get('seen_pos', 0), 1), o='ADS-B', light=cat in ('', 'A0', 'A1', 'A7', 'B1', 'B2', 'B4'))
+        if 'alt_geom' not in a and gap is None: r['q'] = 1      # height above the standard pressure level: may be hundreds of feet off
+        out.append(r)
     return out
 
 
+def twin(a, near, loose):      # is this aircraft already in the list from the other source, under another number?
+    for b in near:
+        if a['h'] is None or b['h'] is None: continue
+        lag, k = b['s'] - a['s'], math.cos(math.radians(a['y'])); go = b['g'] * lag / 3600 / 60; r = math.radians(b['d'])      # b brought to the moment of a
+        far = 60 * math.hypot(a['y'] - b['y'] - go * math.cos(r), (a['z'] - b['z']) * k - go * math.sin(r)); turn = abs((a['d'] - b['d'] + 540) % 360 - 180)
+        if far < (.25 + a['g'] * 6 / 3600 if loose else .08) and abs(a['h'] - b['h']) < (500 if loose else 200) + abs(b['v'] * lag / 60) and abs(a['g'] - b['g']) < (40 if loose else 12) and (turn < (40 if loose else 15) or a['g'] < 15): return True
+    return False
+
+
 def _traffic(la, lo):
-    out, src, bad = {}, [], []
+    out, src, bad, later = {}, [], [], []
     with concurrent.futures.ThreadPoolExecutor(2) as ex:
-        for name, job in [(n, ex.submit(f)) for n, f in (('OGN', lambda: ogn(la + 1.3, la - 1.3, lo + 1.8, lo - 1.8)), ('ADS-B', lambda: adsb(la, lo, 80)))]:
+        for name, job in [(n, ex.submit(lambda f=f: (f(), time.time()))) for n, f in (('OGN', lambda: ogn(la + 1.3, la - 1.3, lo + 1.8, lo - 1.8)), ('ADS-B', lambda: adsb(la, lo, 80)))]:
             k, now = (name, la, lo), time.time()
-            try: got = job.result(); _last[k] = (now, got); src.append(name)
+            try: got, when = job.result(); _last[k] = (when, got); src.append(name)
             except (Down, ValueError, KeyError) as e:      # a short gap: go on with the last positions, older by that much; say so only when it lasts
-                print('traffic', name, repr(e)[:100], flush=True); t, had = _last.get(k, (0, []))
-                got = [{**a, 's': a['s'] + round(now - t)} for a in had if a['s'] + now - t <= 60]; (src if now - t < 40 else bad).append(name)
+                print('traffic', name, repr(e)[:100], flush=True); when, got = _last.get(k, (0, [])); (src if now - when < 40 else bad).append(name)
+            end = time.time(); got = [{**a, 's': round(a['s'] + end - when, 1)} for a in got if a['s'] + end - when <= 60]
+            if name == 'OGN': later, at = got, end; continue
+            for a in later: a['s'] = round(a['s'] + end - at, 1)
             for a in got:
                 if a['h'] is not None and (a['x'] not in out or a['s'] < out[a['x']]['s']): out[a['x']] = a
+    squares = {}      # the transponders by squares of a quarter of a degree, to find doubles fast
+    for b in out.values(): squares.setdefault((b['y'] // .25, b['z'] // .25), []).append(b)
+    for a in later:
+        if a['h'] is None or a['h'] > 60000 or a['x'] in out and a['s'] >= out[a['x']]['s']: continue
+        i, j = a['y'] // .25, a['z'] // .25; web = a.pop('w', 0)
+        if a['x'] in out or not twin(a, [b for p in (-1, 0, 1) for q in (-1, 0, 1) for b in squares.get((i + p, j + q), ())], web): out[a['x']] = a
     for k in [k for k, v in list(_last.items()) if time.time() - v[0] > 300]: _last.pop(k, None)
     if not src: raise Down('no traffic source')
     return gzip.compress(json.dumps({'t': time.time(), 'src': src, 'bad': bad, 'a': list(out.values())}, ensure_ascii=False, separators=(',', ':')).encode(), 3)
@@ -157,7 +249,7 @@ def _plate(code, ad):
 
 
 notams, notams_at = Kept(_notams, 1200, 6 * 3600), Kept(_notams_at, 1200, 6 * 3600)
-traffic = Kept(_traffic, 5, 20, 30)
+traffic = Kept(_traffic, 3, 20, 30)
 _list, _pdf = Kept(_plates, 86400, 30 * 86400, 2), Kept(_plate, 7 * 86400, 30 * 86400, 14)
 def circuits(body):  # a new cycle: keeps only the circuits whose plate is still the very same file (about 80 MB to read, once per cycle)
     c = json.loads(gzip.decompress(body))
